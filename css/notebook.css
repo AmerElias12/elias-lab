@@ -517,6 +517,15 @@ ul.ln-checklist>li.checked::after{content:'';position:absolute;left:5px;top:calc
 .ln-page-editor .ln-calc{margin:1rem 0;padding:1rem 1.1rem;border:1px solid rgba(12,74,68,.25);border-radius:12px;background:#f8fbf9;font-size:13px;line-height:1.4;user-select:text;}
 .ln-calc-head{display:flex;align-items:flex-start;justify-content:space-between;gap:1rem;margin-bottom:.7rem;}
 .ln-calc-head strong{font-family:var(--serif);font-size:17px;color:#0c4a44;display:block;}
+.ln-calc-ti{min-width:0;flex:1;}
+/* The title the entry gives this table: the writer's words first, the recipe
+   it came from underneath, so a page with three PCRs on it can be read. */
+.ln-calc-ti input.ln-calc-title{font:inherit;font-family:var(--serif);font-size:17px;font-weight:600;color:#0c4a44;width:100%;min-width:0;
+  box-sizing:border-box;border:1px solid transparent;border-bottom:1px dashed rgba(12,74,68,.3);border-radius:5px;padding:.1rem .3rem;margin-bottom:.15rem;background:transparent;}
+.ln-calc-ti input.ln-calc-title::placeholder{font-weight:400;color:#9aa7a0;}
+.ln-calc-ti input.ln-calc-title:hover{background:#fff;border-color:#d8dcd6;}
+.ln-calc-ti input.ln-calc-title:focus{outline:none;background:#fff;border-color:#10b07e;}
+.ln-calc-ti strong{font-size:13.5px;}
 .ln-calc-head span{font-size:11px;color:#7a877f;}
 .ln-calc-x{border:none;background:none;cursor:pointer;color:#a33;font-size:14px;padding:.1rem .35rem;border-radius:6px;}
 .ln-calc-x:hover{background:rgba(193,58,58,.1);}
@@ -542,6 +551,20 @@ ul.ln-checklist>li.checked::after{content:'';position:absolute;left:5px;top:calc
 .ln-calc-tbl em{color:#7a877f;font-style:normal;font-size:11px;}
 .ln-calc-foot{display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap;margin-top:.55rem;}
 .ln-calc-note{margin-top:.6rem;font-size:12px;color:#4a5a52;border-left:3px solid #10b07e;padding:.2rem .7rem;}
+/* Cycling, the pulse settings, the timing: the programme the amounts are run
+   on, kept apart from the table so one is not read as the other. */
+.ln-calc-cyc{margin-top:.75rem;padding:.55rem .7rem;border:1px solid rgba(12,74,68,.16);border-radius:9px;background:#fff;}
+.ln-calc-cyc-head{display:flex;align-items:baseline;flex-wrap:wrap;gap:.2rem .55rem;margin-bottom:.4rem;}
+.ln-calc-cyc-head strong{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:#0c4a44;}
+.ln-calc-cyc-head em{font-style:normal;font-size:10.5px;font-weight:600;color:#9a6b1f;background:#fdf3dd;border-radius:999px;padding:.08rem .45rem;}
+.ln-calc-cyc-head span{font-size:11px;color:#7a877f;}
+.ln-page-editor table.ln-calc-cyctbl{width:100%;min-width:0;margin:0;border-collapse:collapse;}
+.ln-page-editor .ln-calc-cyctbl th{background:transparent;border:none;border-bottom:1.5px solid rgba(22,36,31,.2);font-size:11.5px;font-weight:600;color:#5d6b63;text-align:left;padding:.25rem .35rem;white-space:nowrap;}
+.ln-page-editor .ln-calc-cyctbl td{border:none;border-bottom:1px solid rgba(22,36,31,.07);padding:.22rem .35rem;}
+.ln-page-editor .ln-calc-cyctbl td.num{white-space:nowrap;vertical-align:middle;text-align:center;font-family:var(--mono);color:#0c4a44;border-left:1px solid rgba(22,36,31,.07);}
+.ln-calc-cyctbl tr.rep td{background:#f6faf8;}
+.ln-calc-cyc p{margin:0;font-size:12.5px;color:#2d3a33;}
+.ln-calc-cyc-note{margin-top:.4rem;font-size:11.5px;color:#5d6b63;}
 @media print{
   .ln-calc-x,.ln-calc .tbl-btn{display:none !important;}
   .ln-page-editor .ln-calc{break-inside:avoid;background:#fff;}

@@ -1147,7 +1147,12 @@ function renderEntry(id) {
     '</article>';
 
   var editor = document.getElementById('e-body');
-  editor.innerHTML = safeHtml(n.body || '');
+  /* A notebook is established on a day, and that day is its first page: a new
+     entry opens with the date already written across the top, so the days
+     after it are added to something rather than counted from nothing. */
+  var startBody = safeHtml(n.body || '');
+  if (!entryId && !startBody.trim()) startBody = dayMarkHtml(today) + '<p><br></p>';
+  editor.innerHTML = startBody;
   blockHydrate(editor);
   editor.addEventListener('input', calcHandle);
   editor.addEventListener('change', calcHandle);
@@ -1165,6 +1170,16 @@ function renderEntry(id) {
   paper.addEventListener('input', function (e) { if (e.target.tagName === 'TEXTAREA') autoGrow(e.target); markEntryDirty(); });
   paper.addEventListener('change', markEntryDirty);
   paper.addEventListener('click', function (e) { if (e.target.closest && e.target.closest('.tbl-btn')) markEntryDirty(); });
+  /* Backdating a new entry moves its first day with it — the establishing
+     date is one date, not two that can drift apart before the first save. */
+  var dateEl = document.getElementById('e-date');
+  if (!entryId && dateEl) dateEl.addEventListener('change', function () {
+    var marks = editor.querySelectorAll('.ln-daymark[data-day]');
+    var iso = String(dateEl.value || '').trim();
+    if (marks.length !== 1 || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return;
+    marks[0].setAttribute('data-day', iso);
+    dayMarkHydrate(editor);
+  });
   if (!entryId) setTimeout(function () { document.getElementById('e-title').focus(); }, 50);
   if (window.LabTabs) LabTabs.noteShow('entry', entryId || 'new');
   // Anything this tab was holding when it was last left goes back in now,
@@ -1404,9 +1419,19 @@ var CALC_TEMPLATES = {
       { name: 'Template DNA', stock: '', final: '1–100 ng', per: 1, well: true },
       { name: 'Nuclease-free water', stock: '', final: '', fill: true }
     ],
+    cycling: { label: 'Cycling', unverified: true,
+      source: 'No Hylabs insert on file — the usual programme for a Taq-based 2× ready mix',
+      rows: [
+        { step: 'Initial denaturation', temp: '95 °C', time: '2–3 min', cycles: '1' },
+        { step: 'Denaturation', temp: '95 °C', time: '30 s', rep: true, cycles: '30–35' },
+        { step: 'Annealing', temp: '55–60 °C', time: '30 s', rep: true },
+        { step: 'Extension', temp: '72 °C', time: '1 min/kb', rep: true },
+        { step: 'Final extension', temp: '72 °C', time: '5 min', cycles: '1' },
+        { step: 'Hold', temp: '4–10 °C', time: '—' }
+      ] },
     note: 'Laid out the way a 2× ready mix is used: half the reaction is mix, the rest is primers, template and water. ' +
-      'Check the primer and template amounts against the insert that came with your lot. Cycling follows the enzyme in the mix — ' +
-      'typically 95 °C 2–3 min; 30–35 cycles of 95 °C 30 s, 55–60 °C 30 s, 72 °C 1 min/kb; 72 °C 5 min.'
+      'Check the primer and template amounts — and the cycling — against the insert that came with your lot: the programme below is the ' +
+      'usual one for a Taq ready mix, not Hylabs’ own.'
   },
   kapa: {
     name: 'PCR — KAPA HiFi HotStart ReadyMix', source: 'Roche KAPA HiFi HotStart ReadyMix (2X), 25 µL reaction',
@@ -1420,9 +1445,19 @@ var CALC_TEMPLATES = {
       { name: 'Template DNA', stock: '', final: '10–50 ng', per: 1, well: true },
       { name: 'Nuclease-free water', stock: '', final: '', fill: true }
     ],
-    note: 'KAPA asks for 0.3 µM of each primer and 10–50 ng of template per 25 µL; more template lowers the yield. ' +
-      'Cycling: 95 °C 3 min; 25–35 cycles of 98 °C 20 s, 60–65 °C 15 s, 72 °C 30 s/kb; 72 °C 1–5 min. ' +
-      'The annealing temperature differs from other buffers — run a 60–72 °C gradient for a new primer pair.'
+    cycling: { label: 'Cycling', unverified: true,
+      source: 'Roche KAPA HiFi HotStart ReadyMix technical data sheet — no PDF on file, so check it against your insert',
+      rows: [
+        { step: 'Initial denaturation', temp: '95 °C', time: '3 min', cycles: '1' },
+        { step: 'Denaturation', temp: '98 °C', time: '20 s', rep: true, cycles: '25–35' },
+        { step: 'Annealing', temp: '60–65 °C', time: '15 s', rep: true },
+        { step: 'Extension', temp: '72 °C', time: '15–30 s/kb', rep: true },
+        { step: 'Final extension', temp: '72 °C', time: '1–5 min', cycles: '1' },
+        { step: 'Hold', temp: '4 °C', time: '—' }
+      ],
+      note: 'The annealing temperature differs from other buffers — run a 60–72 °C gradient for a new primer pair. A combined ' +
+        'annealing/extension step at 68–75 °C for 30 s/kb can replace the two for primers with a high Tm.' },
+    note: 'KAPA asks for 0.3 µM of each primer and 10–50 ng of template per 25 µL; more template lowers the yield.'
   },
   taq: {
     name: 'PCR — Taq 2× Master Mix', source: 'NEB Taq 2X Master Mix (M0270), 25 µL reaction',
@@ -1436,7 +1471,51 @@ var CALC_TEMPLATES = {
       { name: 'Template DNA', stock: '', final: '< 1 µg', per: 1, well: true },
       { name: 'Nuclease-free water', stock: '', final: '', fill: true }
     ],
-    note: 'Cycling: 95 °C 30 s; 30 cycles of 95 °C 15–30 s, 45–68 °C 15–60 s, 68 °C 1 min/kb; 68 °C 5 min.'
+    cycling: { label: 'Cycling', source: 'NEB Taq 2X Master Mix (M0270) product protocol',
+      rows: [
+        { step: 'Initial denaturation', temp: '95 °C', time: '30 s', cycles: '1' },
+        { step: 'Denaturation', temp: '95 °C', time: '15–30 s', rep: true, cycles: '30' },
+        { step: 'Annealing', temp: '45–68 °C', time: '15–60 s', rep: true },
+        { step: 'Extension', temp: '68 °C', time: '1 min/kb', rep: true },
+        { step: 'Final extension', temp: '68 °C', time: '5 min', cycles: '1' },
+        { step: 'Hold', temp: '4–10 °C', time: '—' }
+      ] },
+    note: 'Extension at 68 °C rather than 72 °C is deliberate — it is what NEB’s buffer asks for — and the annealing step takes ' +
+      'almost any temperature from 45 to 68 °C. Taq leaves A overhangs, which suits TA cloning and rules out blunt ligation.'
+  },
+  phusion: {
+    name: 'PCR — Phusion Hot Start II (HF)', source: 'Thermo Scientific Phusion Hot Start II High-Fidelity DNA Polymerase (#F-549), 50 µL reaction',
+    kind: 'mix', volume: 50, formats: ['tubes', '96'], format: 'tubes',
+    labels: { samples: 'Samples', controls: 'No-template controls', reps: 'Replicates' },
+    defaults: { samples: 8, reps: 1, controls: 1, extra: 10 },
+    comps: [
+      { name: '5X Phusion HF Buffer', stock: '5X', final: '1X', per: 10 },
+      { name: 'dNTPs', stock: '10 mM each', final: '200 µM each', per: 1 },
+      { name: 'Forward primer', stock: '10 µM', final: '0.5 µM', per: 2.5 },
+      { name: 'Reverse primer', stock: '10 µM', final: '0.5 µM', per: 2.5 },
+      { name: 'DMSO (GC-rich amplicons only)', stock: '100%', final: '3%', per: 1.5 },
+      { name: 'Phusion Hot Start II DNA Polymerase', stock: '2 U/µL', final: '0.02 U/µL', per: 0.5 },
+      { name: 'Template DNA', stock: '', final: 'titrate', per: 1, well: true },
+      { name: 'Nuclease-free water', stock: '', final: '', fill: true }
+    ],
+    cycling: { label: 'Cycling', source: 'Thermo Scientific user guide MAN0012401 Rev. C.00, Table 2 (3-step protocol)',
+      rows: [
+        { step: 'Initial denaturation', temp: '98 °C', time: '30 s (up to 3 min)', cycles: '1' },
+        { step: 'Denaturation', temp: '98 °C', time: '5–10 s', rep: true, cycles: '25–35' },
+        { step: 'Annealing', temp: 'see the Tm calculator', time: '10–30 s', rep: true },
+        { step: 'Extension', temp: '72 °C', time: '15–30 s/kb', rep: true },
+        { step: 'Final extension', temp: '72 °C', time: '5–10 min', cycles: '1' },
+        { step: 'Hold', temp: '4 °C', time: '—' }
+      ],
+      note: 'Extension: 15 s/kb for plasmid and other low-complexity DNA, 30 s/kb for genomic DNA, up to 40 s/kb for some cDNA — never ' +
+        'more than 1 min/kb. The annealing temperature is not the one a Taq protocol would use: take it from Thermo’s Tm calculator ' +
+        '(thermofisher.com/tmcalculator) and run a gradient for a new pair, up to the extension temperature. Primers with a Tm of 69 °C ' +
+        'or more (>20 nt), or 72 °C or more (≤20 nt), go in a 2-step protocol instead: 98 °C 5–10 s, then 72 °C 15–30 s/kb, 25–35 cycles.' },
+    note: 'The maker’s own 50 µL reaction, in its order: water, buffer, dNTPs, primers, template, DMSO, enzyme. No setting up on ice and ' +
+      'no activation step. The 0.5 µL of enzyme is 1 U per 50 µL, which is the usual amount (0.5–2 U; never over 2 U per 50 µL, ' +
+      'especially above 5 kb). HF buffer is the default; GC buffer is for GC-rich or structured templates. DMSO belongs only in GC-rich ' +
+      'amplicons — leave the row at 0 otherwise, and out of amplicons over 20 kb. Both buffers already carry 7.5 mM MgCl2. 200 µM of each ' +
+      'dNTP, never dUTP. The manual gives no template amount, so titrate it. Phusion leaves blunt ends: blunt cloning, not TA.'
   },
   qpcr: {
     name: 'qRT-PCR — SYBR Green', source: '2X SYBR Green qPCR master mix (e.g. PowerUp, Luna, iTaq); 20 µL in 96-well, 10 µL in 384-well',
@@ -1450,6 +1529,17 @@ var CALC_TEMPLATES = {
       { name: 'cDNA (diluted)', stock: '', final: '', per: 2, well: true },
       { name: 'Nuclease-free water', stock: '', final: '', fill: true }
     ],
+    cycling: { label: 'Cycling', unverified: true,
+      source: 'Thermo PowerUp SYBR Green, standard mode (MAN0028468) — say which mix the lab uses and this becomes its own programme',
+      rows: [
+        { step: 'UDG activation (PowerUp only)', temp: '50 °C', time: '2 min', cycles: '1' },
+        { step: 'Polymerase activation', temp: '95 °C', time: '2 min', cycles: '1' },
+        { step: 'Denaturation', temp: '95 °C', time: '15 s', rep: true, cycles: '40' },
+        { step: 'Annealing / extension', temp: '60 °C', time: '1 min', rep: true },
+        { step: 'Melt curve', temp: '60 → 95 °C', time: 'instrument default' }
+      ],
+      note: 'Standard mode, which is the one to use for genomic DNA templates. Other mixes differ: Luna and iTaq have no UDG hold, ' +
+        'and fast mode shortens the cycle to 95 °C 1–3 s and 60 °C 30 s depending on the instrument.' },
     note: 'One master mix per target (primer pair). Dispense the mix, then add cDNA (water for NTC). Include a reference gene among the targets.'
   },
   jetoptimus: {
@@ -1463,6 +1553,14 @@ var CALC_TEMPLATES = {
       { name: 'jetOPTIMUS reagent', unit: 'µL', per: { '96': 0.1, '24': 0.5, '12': 1, '6': 2, '10cm': 10 } },
       { name: 'Growth medium already in the well', unit: 'µL', per: { '96': 100, '24': 500, '12': 1000, '6': 2000, '10cm': 10000 } }
     ],
+    cycling: { label: 'Timing', source: 'Polyplus jetOPTIMUS protocol', heads: ['Step', 'Where', 'Time'],
+      rows: [
+        { step: 'Dilute the DNA in jetOPTIMUS buffer, vortex', temp: 'Room temperature', time: '—' },
+        { step: 'Add the jetOPTIMUS reagent, vortex', temp: 'Room temperature', time: '10 s' },
+        { step: 'Leave the complexes to form', temp: 'Room temperature', time: '10 min' },
+        { step: 'Add dropwise onto the cells, rock the plate', temp: '37 °C incubator', time: '—' },
+        { step: 'Read out — no medium change needed', temp: '37 °C incubator', time: '24–48 h' }
+      ] },
     note: 'Dilute the DNA in jetOPTIMUS buffer — the kit\u2019s own buffer, not Opti-MEM — and vortex. Add the reagent, vortex 10 s, ' +
       'leave 10 min at room temperature, then add dropwise onto the cells and rock the plate. One µL of reagent per µg of DNA is the ' +
       'starting point; Polyplus suggests trying up to 1.5 µL per µg, and 0.5× to 1.5× the DNA. No medium change is needed.'
@@ -1479,6 +1577,9 @@ var CALC_TEMPLATES = {
       { name: 'Plasmid DNA', unit: 'µg', per: { lonza20: 1, lonza100: 5 } },
       { name: 'Pre-warmed medium, no antibiotics (receiving well)', unit: 'µL', per: { lonza20: 500, lonza100: 2000 } }
     ],
+    cycling: { label: 'Programme', missing: true,
+      source: 'Lonza\u2019s Cell Line and Primary Cell database — the solution (SF, SE, SG, P1–P5) and the pulse programme are ' +
+        'specific to the cell line, so there is no one programme to print here. Look your line up and write the programme code on the page.' },
     note: 'Solution and supplement go together 82 : 18 before use, which is what the two rows add up to. Keep the DNA under a tenth of ' +
       'the volume: at most 2 µL in a 20 µL strip well, 10 µL in a 100 µL cuvette. Which solution (SF, SE, SG, P1–P5) and which pulse ' +
       'programme are cell-type specific — take both from Lonza\u2019s database for your cell line. Add pre-warmed medium straight after ' +
@@ -1494,10 +1595,18 @@ var CALC_TEMPLATES = {
       { name: 'DNA (1–100 ng plasmid, or 1–5 µL of a ligation)', unit: 'µL', per: 2 },
       { name: 'SOC or LB recovery medium', unit: 'µL', per: 950 }
     ],
-    note: 'Thaw the cells on ice. Add the DNA and mix by flicking, never by pipetting. 30 min on ice; 42 °C for 45 s (30 s for ' +
-      'high-efficiency cells); 2 min on ice; add the recovery medium; 1 h at 37 °C shaking at 250 rpm — this can be skipped for ' +
-      'ampicillin but not for kanamycin or chloramphenicol. Plate 50–200 µL. The two controls worth running every time are a tube ' +
-      'with no DNA and a tube with an uncut plasmid.'
+    cycling: { label: 'Programme', source: 'Standard chemically-competent protocol (NEB / Thermo inserts agree on these times)',
+      rows: [
+        { step: 'Thaw the cells, add the DNA, mix by flicking', temp: 'On ice', time: '—' },
+        { step: 'Stand', temp: 'On ice', time: '30 min' },
+        { step: 'Heat shock', temp: '42 °C', time: '45 s (30 s for high-efficiency cells)' },
+        { step: 'Back on ice', temp: 'On ice', time: '2 min' },
+        { step: 'Add the recovery medium, shake at 250 rpm', temp: '37 °C', time: '1 h' },
+        { step: 'Plate 50–200 µL', temp: '37 °C', time: 'overnight' }
+      ],
+      note: 'The recovery hour can be skipped for ampicillin, but not for kanamycin or chloramphenicol.' },
+    note: 'Mix by flicking, never by pipetting. The two controls worth running every time are a tube with no DNA and a tube with an ' +
+      'uncut plasmid.'
   },
   ecoli: {
     name: 'Electroporation — E. coli', source: 'Electrocompetent E. coli, standard cuvette protocol',
@@ -1509,10 +1618,18 @@ var CALC_TEMPLATES = {
       { name: 'DNA (1–10 ng plasmid, or ≤ 2 µL desalted ligation)', unit: 'µL', per: { cuv1: 1, cuv2: 2 } },
       { name: 'SOC recovery medium', unit: 'µL', per: { cuv1: 950, cuv2: 920 } }
     ],
-    note: '0.1 cm cuvette: 1.8 kV; 0.2 cm cuvette: 2.5 kV; 200 Ω, 25 µF. Keep cells and cuvettes on ice, add SOC immediately after the pulse, recover 1 h at 37 °C, 250 rpm.'
+    cycling: { label: 'Pulse settings', source: 'Standard electrocompetent E. coli protocol', heads: ['Step', 'Voltage', 'Settings'],
+      rows: [
+        { step: 'Pulse — 0.1 cm cuvette', temp: '1.8 kV', time: '200 Ω, 25 µF' },
+        { step: 'Pulse — 0.2 cm cuvette', temp: '2.5 kV', time: '200 Ω, 25 µF' },
+        { step: 'Add SOC immediately, shake at 250 rpm', temp: '37 °C', time: '1 h' },
+        { step: 'Plate', temp: '37 °C', time: 'overnight' }
+      ] },
+    note: 'Keep the cells and the cuvettes on ice until the pulse, and have the SOC open and ready: the delay between the pulse and the ' +
+      'medium is what costs colonies. A time constant well under 5 ms usually means salt in the DNA.'
   }
 };
-var CALC_ORDER = ['hytiger', 'kapa', 'taq', 'qpcr', 'jetoptimus', 'lonza4d', 'heatshock', 'ecoli'];
+var CALC_ORDER = ['hytiger', 'kapa', 'taq', 'phusion', 'qpcr', 'jetoptimus', 'lonza4d', 'heatshock', 'ecoli'];
 
 function calcNum(v, d) { var n = parseFloat(v); return isFinite(n) ? n : (d || 0); }
 
@@ -1534,6 +1651,7 @@ function calcTplFromRow(r) {
     kind: kind, volume: kind === 'mix' ? Math.max(1, calcNum(r.volume, 25)) : 0,
     formats: formats, format: formats[0], labels: CALC_LABELS,
     defaults: { samples: 4, reps: 1, controls: 1, extra: 10 },
+    cycling: String(r.cycling || '').trim() ? { label: 'Cycling', source: 'Written down with the table', text: String(r.cycling).trim() } : null,
     comps: (Array.isArray(r.comps) ? r.comps : []).map(function (c) {
       return { name: c.name || '', stock: c.stock || '', final: c.final || '', unit: c.unit || 'µL',
         per: calcNum(c.per), well: !!c.well, fill: !!c.fill };
@@ -1571,7 +1689,7 @@ function calcFmt(v, unit) {
 function calcNew(t) {
   var tpl = calcTpl(t);
   if (!tpl) return null;
-  var st = Object.assign({ t: t, format: tpl.format, volume: tpl.volume || 0, targets: 1 }, tpl.defaults);
+  var st = Object.assign({ t: t, title: '', format: tpl.format, volume: tpl.volume || 0, targets: 1 }, tpl.defaults);
   st.comps = calcCompsFor(tpl, st.format);
   return st;
 }
@@ -1588,7 +1706,8 @@ function calcLoad(raw) {
   if (!st || !st.t) return null;
   var tpl = calcTplFor(st), d = tpl.defaults;
   var out = {
-    t: st.t, format: tpl.formats.indexOf(st.format) >= 0 ? st.format : tpl.format,
+    t: st.t, title: String(st.title || '').slice(0, 120),
+    format: tpl.formats.indexOf(st.format) >= 0 ? st.format : tpl.format,
     samples: Math.max(0, Math.round(calcNum(st.samples, d.samples))), reps: Math.max(1, Math.round(calcNum(st.reps, d.reps))),
     controls: Math.max(0, Math.round(calcNum(st.controls, d.controls))), extra: Math.max(0, calcNum(st.extra, d.extra)),
     targets: Math.max(1, Math.round(calcNum(st.targets, d.targets || 1))), volume: Math.max(0, calcNum(st.volume, tpl.volume || 0))
@@ -1638,6 +1757,45 @@ function calcFootHtml(st, k) {
     ' = ' + calcFmt(st.volume) + ' µL';
 }
 
+/* The programme that belongs with the amounts: cycling for a PCR, the pulse
+   settings for an electroporation, the timing for a transfection. Where the
+   lab has the maker’s specification these are its own numbers, and where it
+   has not the box says so — a programme nobody can trace is worse on a bench
+   than none. The numbers are the recipe’s, not the entry’s: a table is
+   printed with the conditions it was run under. */
+function calcCycTable(c, plain) {
+  var rows = c.rows, hasCyc = rows.some(function (r) { return r.cycles; });
+  var heads = (c.heads || ['Step', 'Temperature', 'Time']).slice(0, 3);
+  var out = '', i = 0;
+  while (i < rows.length) {
+    var span = 1;
+    if (rows[i].rep) { while (i + span < rows.length && rows[i + span].rep) span++; }
+    for (var k = 0; k < span; k++) {
+      var x = rows[i + k];
+      out += '<tr' + (!plain && x.rep ? ' class="rep"' : '') + '><td>' + esc(x.step || '') + '</td><td>' + esc(x.temp || '') +
+        '</td><td>' + esc(x.time || '') + '</td>' +
+        (hasCyc && k === 0 ? '<td class="num"' + (span > 1 ? ' rowspan="' + span + '"' : '') + '>' + esc(x.cycles || '') + '</td>' : '') + '</tr>';
+    }
+    i += span;
+  }
+  return '<table class="ln-calc-cyctbl"><thead><tr>' + heads.map(function (h) { return '<th>' + esc(h) + '</th>'; }).join('') +
+    (hasCyc ? '<th>Cycles</th>' : '') + '</tr></thead><tbody>' + out + '</tbody></table>';
+}
+function calcCycHtml(tpl, plain) {
+  var c = tpl && tpl.cycling;
+  if (!c) return '';
+  var label = c.label || 'Cycling';
+  var body = c.text ? '<p>' + esc(c.text) + '</p>' : (c.rows && c.rows.length ? calcCycTable(c, plain) : '');
+  if (plain) {
+    return '<p><strong>' + esc(label) + '</strong>' + (c.source ? ' — ' + esc(c.source) : '') + '</p>' + body +
+      (c.note ? '<p>' + esc(c.note) + '</p>' : '');
+  }
+  return '<div class="ln-calc-cyc"><div class="ln-calc-cyc-head"><strong>' + esc(label) + '</strong>' +
+    (c.unverified || c.missing ? '<em>no specification on file</em>' : '') +
+    (c.source ? '<span>' + esc(c.source) + '</span>' : '') + '</div>' + body +
+    (c.note ? '<div class="ln-calc-cyc-note">' + esc(c.note) + '</div>' : '') + '</div>';
+}
+
 // The interactive table, built from the state.
 function calcRender(block) {
   var st = block._calc, k = calcCompute(st), tpl = k.tpl, L = tpl.labels;
@@ -1647,7 +1805,9 @@ function calcRender(block) {
   var perHead = tpl.kind === 'mix' ? 'Per reaction' : 'Per well / reaction';
   var mixHead = tpl.kind === 'mix' ? (tpl.targets ? 'Master mix (each)' : 'Master mix') + ' ×' + k.n : 'Total ×' + k.n;
   block.innerHTML =
-    '<div class="ln-calc-head"><div><strong>' + esc(tpl.name) + '</strong><span>' + esc(tpl.source) + '</span></div>' +
+    '<div class="ln-calc-head"><div class="ln-calc-ti">' +
+        '<input class="ln-calc-title" data-k="title" placeholder="Title for this table — e.g. “Colony PCR, clones 1–8”" value="' + esc(st.title || '') + '">' +
+        '<strong>' + esc(tpl.name) + '</strong><span>' + esc(tpl.source) + '</span></div>' +
       '<button type="button" class="ln-calc-x" data-act="remove" title="Remove this table">✕</button></div>' +
     '<div class="ln-calc-ctrls">' +
       num('samples', L.samples) + num('reps', L.reps) + num('controls', L.controls) + (tpl.targets ? num('targets', L.targets) : '') +
@@ -1670,6 +1830,7 @@ function calcRender(block) {
     '</tbody></table></div>' +
     '<div class="ln-calc-foot"><span data-out="foot">' + calcFootHtml(st, k) + '</span>' +
       '<button type="button" class="tbl-btn" data-act="add">+ Component</button></div>' +
+    calcCycHtml(tpl) +
     (tpl.note ? '<div class="ln-calc-note">' + esc(tpl.note) + '</div>' : '');
 }
 function calcTotalCell(st, c, k) {
@@ -1705,6 +1866,7 @@ function calcHandle(e) {
   }
   if (el.dataset.k) {
     var key = el.dataset.k;
+    if (key === 'title') { st.title = String(el.value).slice(0, 120); markEntryDirty(); return; }
     if (key === 'format') {
       st.format = el.value;
       if (tpl.kind === 'perwell') st.comps = calcCompsFor(tpl, st.format).map(function (c, i) { return st.comps[i] ? Object.assign({}, c, { name: st.comps[i].name }) : c; });
@@ -1746,10 +1908,11 @@ function calcSnapshot(block) {
   var st = block._calc, k = calcCompute(st), tpl = k.tpl;
   block.setAttribute('data-calc', JSON.stringify(st));
   block.removeAttribute('contenteditable');
-  block.innerHTML = '<p><strong>' + esc(tpl.name) + '</strong> — ' + calcSummaryHtml(st, k).replace(/<[^>]+>/g, '') + '</p>' +
+  block.innerHTML = '<p><strong>' + esc(st.title || tpl.name) + '</strong> — ' + (st.title ? esc(tpl.name) + ' — ' : '') +
+      calcSummaryHtml(st, k).replace(/<[^>]+>/g, '') + '</p>' +
     '<table><thead><tr><th>Component</th><th>Per reaction</th><th>Total</th></tr></thead><tbody>' +
     st.comps.map(function (c) { var per = calcRowPer(st, c, k); return '<tr><td>' + esc(c.name) + '</td><td>' + calcFmt(per, c.unit) + ' ' + esc(c.unit) + '</td><td>' + calcTotalCell(st, c, k).replace(/<[^>]+>/g, '') + '</td></tr>'; }).join('') +
-    '</tbody></table>';
+    '</tbody></table>' + calcCycHtml(tpl, true);
 }
 
 // Picker: choose a recipe, insert it where the cursor was on the page.
@@ -1786,7 +1949,7 @@ var calcDraft = null;
 function calcBlankComp() { return { name: '', stock: '', final: '', unit: 'µL', per: 0, well: false, fill: false }; }
 function openCalcBuilder(id) {
   var row = id ? calcCustom().filter(function (x) { return x.id === id; })[0] : null;
-  calcDraft = row ? JSON.parse(JSON.stringify(row)) : { kind: 'mix', volume: 25, name: '', source: '', note: '',
+  calcDraft = row ? JSON.parse(JSON.stringify(row)) : { kind: 'mix', volume: 25, name: '', source: '', note: '', cycling: '',
     comps: [calcBlankComp(), calcBlankComp(), calcBlankComp()] };
   calcDraft.comps = (calcDraft.comps || []).filter(function (c) { return !c.fill; });
   if (!calcDraft.comps.length) calcDraft.comps = [calcBlankComp()];
@@ -1827,6 +1990,7 @@ function calcBuilderHtml() {
     '<div id="cb-rows">' + calcBuilderRowsHtml() + '</div>' +
     '<button type="button" class="ln-icon-btn" onclick="calcBuilderAdd()">+ Component</button>' +
     (mix ? '<div class="hint">Water is added for you as the last row, filling the reaction up to its volume.</div>' : '') +
+    '<div class="ln-form-row"><label>Cycling or programme</label><textarea id="cb-cyc" rows="2" placeholder="The programme this mix is run on — e.g. 37 °C 1 h, then 65 °C 10 min">' + esc(d.cycling || '') + '</textarea></div>' +
     '<div class="ln-form-row"><label>Note</label><textarea id="cb-note" rows="2" placeholder="Conditions, incubation, anything worth reading beside the amounts">' + esc(d.note || '') + '</textarea></div>' +
     '<div class="ln-modal-actions">' +
       (d.id && DB.isAdmin() ? '<button class="ln-modal-cancel" onclick="deleteCalcTemplate(\'' + esc(d.id) + '\')">Remove from the list</button>' : '') +
@@ -1837,7 +2001,7 @@ function calcBuilderHtml() {
 function calcBuilderRead() {
   if (!calcDraft || !document.getElementById('cb-rows')) return;
   var d = calcDraft, mix = d.kind === 'mix';
-  d.name = g('cb-name'); d.source = g('cb-source'); d.note = g('cb-note');
+  d.name = g('cb-name'); d.source = g('cb-source'); d.note = g('cb-note'); d.cycling = g('cb-cyc');
   if (mix) d.volume = calcNum(g('cb-volume'), 25);
   d.comps = d.comps.map(function (c, i) {
     function v(pre) { var el = document.getElementById('cb-' + pre + i); return el ? el.value : ''; }
@@ -1860,7 +2024,7 @@ async function saveCalcTemplate() {
   var comps = d.comps.filter(function (c) { return String(c.name || '').trim(); });
   if (!comps.length) { alert('Write down at least one component.'); return; }
   var row = { name: d.name.trim(), source: String(d.source || '').trim() || 'Added by the lab',
-    note: String(d.note || '').trim(), kind: d.kind, volume: d.kind === 'mix' ? Math.max(1, calcNum(d.volume, 25)) : 0,
+    note: String(d.note || '').trim(), cycling: String(d.cycling || '').trim(), kind: d.kind, volume: d.kind === 'mix' ? Math.max(1, calcNum(d.volume, 25)) : 0,
     formats: d.kind === 'mix' ? ['tubes', '96'] : ['tubes', '96', '24', '12', '6', '10cm'],
     comps: comps };
   if (d.id) row.id = d.id;
