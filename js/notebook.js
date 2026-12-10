@@ -1408,7 +1408,7 @@ var CALC_FORMATS = {
 // `well: true` = added to each well/tube separately, not into the master mix.
 var CALC_TEMPLATES = {
   hytiger: {
-    name: 'PCR — Hy-Tiger Mix (×2)', source: 'Hylabs Hy-Tiger Mix 2X ready mix, 25 µL reaction',
+    name: 'PCR — Hy-Tiger XTaq Mix (×2)', source: 'ATZ Labs Hy-Tiger XTaq Mix (×2) #EZ-2031, 25 µL reaction (the insert’s own is 50 µL)',
     kind: 'mix', volume: 25, formats: ['tubes', '96'], format: 'tubes',
     labels: { samples: 'Samples', controls: 'No-template controls', reps: 'Replicates' },
     defaults: { samples: 8, reps: 1, controls: 1, extra: 10 },
@@ -1419,19 +1419,52 @@ var CALC_TEMPLATES = {
       { name: 'Template DNA', stock: '', final: '1–100 ng', per: 1, well: true },
       { name: 'Nuclease-free water', stock: '', final: '', fill: true }
     ],
-    cycling: { label: 'Cycling', unverified: true,
-      source: 'No Hylabs insert on file — the usual programme for a Taq-based 2× ready mix',
+    cycling: { label: 'Cycling', source: 'ATZ Labs Hy-Tiger XTaq Mix (×2) #EZ-2031 insert, “Basic PCR Protocol”',
       rows: [
-        { step: 'Initial denaturation', temp: '95 °C', time: '2–3 min', cycles: '1' },
-        { step: 'Denaturation', temp: '95 °C', time: '30 s', rep: true, cycles: '30–35' },
-        { step: 'Annealing', temp: '55–60 °C', time: '30 s', rep: true },
-        { step: 'Extension', temp: '72 °C', time: '1 min/kb', rep: true },
-        { step: 'Final extension', temp: '72 °C', time: '5 min', cycles: '1' },
-        { step: 'Hold', temp: '4–10 °C', time: '—' }
-      ] },
-    note: 'Laid out the way a 2× ready mix is used: half the reaction is mix, the rest is primers, template and water. ' +
-      'Check the primer and template amounts — and the cycling — against the insert that came with your lot: the programme below is the ' +
-      'usual one for a Taq ready mix, not Hylabs’ own.'
+        { step: 'Initial denaturation', temp: '95 °C', time: '3 min', cycles: '1' },
+        { step: 'Denaturation', temp: '95 °C', time: '30 s', rep: true, cycles: '25–35' },
+        { step: 'Annealing', temp: '55–68 °C', time: '30 s', rep: true },
+        { step: 'Extension', temp: '72 °C', time: '2–5 min', rep: true },
+        { step: 'Final extension', temp: '72 °C', time: '10 min', cycles: '1' },
+        { step: 'Hold', temp: '4 °C', time: '—' }
+      ],
+      note: 'The insert puts the elongation rate at 1 kb/min, and asks for longer on a complex template — which is where its 2–5 min ' +
+        'extension comes from. Anneal about 5 °C below the primer’s Tm, and raise it 1–2 °C at a time if the gel shows extra bands. ' +
+        'A template this thin on copies may want 40 cycles.' },
+    note: 'Laid out the way a 2× ready mix is used: half the reaction is mix, the rest is primers, template and water. The mix itself is ' +
+      '0.4 U/µL XTaq (Taq plus a high-fidelity enzyme), 0.4 mM dNTPs and 4 mM MgSO4, with bromophenol blue, so it loads straight onto a gel. ' +
+      'Primers anywhere from 0.1 to 1 µM. Template per 50 µL, so halve these here: human genomic 0.1–1 µg, plasmid 0.5–5 ng, ' +
+      'phage 0.1–10 ng, E. coli genomic 10–100 ng. The product is mostly blunt with some 3′-dA, so TA cloning works but is not certain.'
+  },
+  hytaq: {
+    name: 'PCR — Hy-Long Taq mix (×2)', source: 'ATZ Labs Hy-Long Taq mix (×2) #EZ-2061, 50 µL reaction — long and GC-rich templates',
+    kind: 'mix', volume: 50, formats: ['tubes', '96'], format: 'tubes',
+    labels: { samples: 'Samples', controls: 'No-template controls', reps: 'Replicates' },
+    defaults: { samples: 8, reps: 1, controls: 1, extra: 10 },
+    comps: [
+      { name: 'Hy-Long Taq Mix (×2)', stock: '2X', final: '1X', per: 25 },
+      { name: 'Forward primer', stock: '10 µM', final: '0.4 µM', per: 2 },
+      { name: 'Reverse primer', stock: '10 µM', final: '0.4 µM', per: 2 },
+      { name: 'PCR Enhancer (optimise, 4–16 µL)', stock: '', final: '', per: 4 },
+      { name: 'Template DNA', stock: '', final: '10 pg–1 µg', per: 1, well: true },
+      { name: 'Nuclease-free water', stock: '', final: '', fill: true }
+    ],
+    cycling: { label: 'Cycling', source: 'ATZ Labs Hy-Long Taq mix (×2) #EZ-2061 insert, “Basic PCR Protocol”',
+      rows: [
+        { step: 'Initial denaturation', temp: '94 °C', time: '3 min', cycles: '1' },
+        { step: 'Denaturation', temp: '94 °C', time: '30 s', rep: true, cycles: '25–35' },
+        { step: 'Annealing', temp: '55–68 °C', time: '30 s', rep: true },
+        { step: 'Extension', temp: '72 °C', time: '1–10 min', rep: true },
+        { step: 'Final extension', temp: '72 °C', time: '10 min', cycles: '1' },
+        { step: 'Hold', temp: '4 °C', time: '—' }
+      ],
+      note: 'The extension is as long as the amplicon needs — this is the mix for 10 kb and up. The insert allows 1–5 min at 95 °C for the ' +
+        'first denaturation on a GC-rich template, and up to 3–4 min of denaturation per cycle on a very GC-rich one. Anneal about 5 °C ' +
+        'below the primer’s Tm; 40 cycles if the template is thin.' },
+    note: 'The mix for a long or awkward amplicon: Taq blended with a high-fidelity enzyme, at 0.25 U/µL with 0.4 mM dNTPs and 3.2 mM MgCl2, ' +
+      'good for 20 kb from phage DNA and up to 40 kb by the maker’s own account. The PCR Enhancer that comes with the kit is the part to ' +
+      'optimise — anywhere from 4 to 16 µL in a 50 µL reaction, depending on the template. Template per 50 µL: human genomic 0.1–1 µg, ' +
+      'plasmid 0.5–5 ng, phage 0.1–10 ng, E. coli genomic 10–100 ng. The product carries 3′-dA overhangs, so it goes straight into TA cloning.'
   },
   kapa: {
     name: 'PCR — KAPA HiFi HotStart ReadyMix', source: 'Roche KAPA HiFi HotStart ReadyMix (2X), 25 µL reaction',
@@ -1442,22 +1475,24 @@ var CALC_TEMPLATES = {
       { name: 'KAPA HiFi HotStart ReadyMix (2X)', stock: '2X', final: '1X', per: 12.5 },
       { name: 'Forward primer', stock: '10 µM', final: '0.3 µM', per: 0.75 },
       { name: 'Reverse primer', stock: '10 µM', final: '0.3 µM', per: 0.75 },
-      { name: 'Template DNA', stock: '', final: '10–50 ng', per: 1, well: true },
+      { name: 'Template DNA', stock: '', final: '10–100 ng genomic, 0.1–1 ng plasmid', per: 1, well: true },
       { name: 'Nuclease-free water', stock: '', final: '', fill: true }
     ],
-    cycling: { label: 'Cycling', unverified: true,
-      source: 'Roche KAPA HiFi HotStart ReadyMix technical data sheet — no PDF on file, so check it against your insert',
+    cycling: { label: 'Cycling', source: 'Roche KAPA HiFi HotStart ReadyMix PCR Kit technical data sheet v14.22, standard PCR protocol',
       rows: [
-        { step: 'Initial denaturation', temp: '95 °C', time: '3 min', cycles: '1' },
-        { step: 'Denaturation', temp: '98 °C', time: '20 s', rep: true, cycles: '25–35' },
-        { step: 'Annealing', temp: '60–65 °C', time: '15 s', rep: true },
-        { step: 'Extension', temp: '72 °C', time: '15–30 s/kb', rep: true },
-        { step: 'Final extension', temp: '72 °C', time: '1–5 min', cycles: '1' },
-        { step: 'Hold', temp: '4 °C', time: '—' }
+        { step: 'Initial denaturation', temp: '95 °C', time: '3 min (5 min above 70% GC)', cycles: '1' },
+        { step: 'Denaturation', temp: '98 °C', time: '20 s', rep: true, cycles: '15–35' },
+        { step: 'Annealing', temp: '60–75 °C', time: '15 s', rep: true },
+        { step: 'Extension', temp: '72 °C', time: '15–60 s/kb', rep: true },
+        { step: 'Final extension', temp: '72 °C', time: '1 min/kb', cycles: '1' }
       ],
-      note: 'The annealing temperature differs from other buffers — run a 60–72 °C gradient for a new primer pair. A combined ' +
-        'annealing/extension step at 68–75 °C for 30 s/kb can replace the two for primers with a high Tm.' },
-    note: 'KAPA asks for 0.3 µM of each primer and 10–50 ng of template per 25 µL; more template lowers the yield.'
+      note: 'The high salt in this buffer raises the annealing temperature: run a 60–72 °C gradient for a new pair, or anneal at 65 °C as a ' +
+        'first approach. 15 s of extension per cycle is enough up to 1 kb, 30–60 s/kb beyond it. Primers whose optimum is 68 °C or higher ' +
+        'can go two-step, at 68–75 °C for 30 s/kb. For the highest fidelity stay at 25 cycles or fewer.' },
+    note: 'Set these reactions up on ice: at room temperature the enzyme’s proofreading activity chews through the primers. The mix carries ' +
+      '0.3 mM of each dNTP, 2.5 mM MgCl2 and 0.5 U of enzyme per 25 µL. 0.3 µM of each primer; template per 25 µL is 10–100 ng of ' +
+      'genomic DNA or 0.1–1 ng of something simpler like a plasmid — excess template chelates the Mg2+. GC-rich amplicons take 5% DMSO ' +
+      'or 1 M betaine. The product is blunt, so TA cloning needs A-tailing with Taq after a clean-up.'
   },
   taq: {
     name: 'PCR — Taq 2× Master Mix', source: 'NEB Taq 2X Master Mix (M0270), 25 µL reaction',
@@ -1629,7 +1664,7 @@ var CALC_TEMPLATES = {
       'medium is what costs colonies. A time constant well under 5 ms usually means salt in the DNA.'
   }
 };
-var CALC_ORDER = ['hytiger', 'kapa', 'taq', 'phusion', 'qpcr', 'jetoptimus', 'lonza4d', 'heatshock', 'ecoli'];
+var CALC_ORDER = ['hytiger', 'hytaq', 'kapa', 'taq', 'phusion', 'qpcr', 'jetoptimus', 'lonza4d', 'heatshock', 'ecoli'];
 
 function calcNum(v, d) { var n = parseFloat(v); return isFinite(n) ? n : (d || 0); }
 

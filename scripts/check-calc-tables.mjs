@@ -117,7 +117,54 @@ check('every recipe in the picker carries a programme', () => {
 });
 check('the ones with no maker’s specification on file admit it', () => {
   const flagged = Array.from(CALC_ORDER).filter((t) => CALC_TEMPLATES[t].cycling.unverified || CALC_TEMPLATES[t].cycling.missing);
-  assert.deepEqual(flagged, ['hytiger', 'kapa', 'qpcr', 'lonza4d']);
+  assert.deepEqual(flagged, ['qpcr', 'lonza4d']);
+});
+
+// ── the ATZ Labs mixes, off their inserts ──
+check('Hy-Tiger is the XTaq mix the lab actually has, with its own cycling', () => {
+  const tpl = CALC_TEMPLATES.hytiger;
+  assert.match(tpl.source, /#EZ-2031/);
+  assert.match(tpl.cycling.source, /EZ-2031/);
+  const rows = Array.from(tpl.cycling.rows, (r) => [r.step, r.temp, r.time, r.cycles || ''].join(' | '));
+  assert.deepEqual(rows, [
+    'Initial denaturation | 95 °C | 3 min | 1',
+    'Denaturation | 95 °C | 30 s | 25–35',
+    'Annealing | 55–68 °C | 30 s | ',
+    'Extension | 72 °C | 2–5 min | ',
+    'Final extension | 72 °C | 10 min | 1',
+    'Hold | 4 °C | — | '
+  ]);
+});
+check('Hy-Long Taq is in the picker, with the enhancer the kit ships', () => {
+  assert.ok(CALC_ORDER.indexOf('hytaq') >= 0, 'hytaq is missing from CALC_ORDER');
+  const tpl = CALC_TEMPLATES.hytaq;
+  assert.match(tpl.source, /#EZ-2061/);
+  assert.equal(tpl.volume, 50);
+  const by = {};
+  tpl.comps.forEach((c) => { by[c.name] = c; });
+  assert.equal(by['Hy-Long Taq Mix (×2)'].per, 25);            // half the reaction, as a 2× mix
+  assert.equal(by['PCR Enhancer (optimise, 4–16 µL)'].per, 4);
+  assert.equal(by['Template DNA'].final, '10 pg–1 µg');
+  const rows = Array.from(tpl.cycling.rows, (r) => [r.temp, r.time].join(' '));
+  assert.deepEqual(rows, ['94 °C 3 min', '94 °C 30 s', '55–68 °C 30 s', '72 °C 1–10 min', '72 °C 10 min', '4 °C —']);
+});
+check('KAPA now follows the data sheet, not a recollection of it', () => {
+  const tpl = CALC_TEMPLATES.kapa;
+  assert.match(tpl.cycling.source, /v14\.22/);
+  const rows = Array.from(tpl.cycling.rows, (r) => [r.step, r.temp, r.time, r.cycles || ''].join(' | '));
+  assert.deepEqual(rows, [
+    'Initial denaturation | 95 °C | 3 min (5 min above 70% GC) | 1',
+    'Denaturation | 98 °C | 20 s | 15–35',
+    'Annealing | 60–75 °C | 15 s | ',
+    'Extension | 72 °C | 15–60 s/kb | ',
+    'Final extension | 72 °C | 1 min/kb | 1'
+  ]);
+  // 0.3 µM of each primer out of a 10 µM stock, in 25 µL
+  const by = {};
+  tpl.comps.forEach((c) => { by[c.name] = c; });
+  assert.equal(by['Forward primer'].per, 0.75);
+  assert.equal(by['KAPA HiFi HotStart ReadyMix (2X)'].per, 12.5);
+  assert.match(tpl.note, /on ice/);
 });
 check('the cycled steps are bracketed once, not counted per row', () => {
   const html = calcCycHtml(CALC_TEMPLATES.taq);
