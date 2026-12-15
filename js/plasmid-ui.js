@@ -3420,112 +3420,321 @@
       '<button class="ln-icon-btn" onclick="plCopyText(window.__pcrSeq)">Copy the product sequence</button>';
   }
 
-  // ---------- Gibson ----------
+  /* ---------- Gibson ----------
+
+     The screen asks the same three questions SnapGene's does, in the same
+     order: which pieces, how each one is made, and how long the homology
+     should be. Everything else follows from the answers.
+
+     The part that matters for a vector is "how it is made". A vector cut
+     with two enzymes is not amplified at all, so it carries no primers and
+     both of its ends are picked up by the insert's tails — which is the
+     whole reason you can cut one tube of vector and reuse it all month. A
+     vector opened by PCR can be opened anywhere, the origin included: from
+     4,100 to 300 is a perfectly ordinary backbone and the screen says so
+     rather than quietly starting at base 1. */
   var gib = null;
   function openGibson() {
     var it = rec(); if (!it) return;
     if (!P.clean(it.seq || '').length) { alert('Add a sequence first.'); return; }
     var others = (getInventory().plasmids || []).filter(function (x) { return x.id !== it.id && P.clean(x.seq || '').length; });
-    gib = { overlap: 25, tm: 60, pieces: [{ id: it.id, from: '', to: '' }, { id: others.length ? others[0].id : '', from: '', to: '' }] };
+    gib = { mode: 'length', overlap: 25, overlapTm: 48, tm: 60, ratio: 2, vectorPmol: 0.05,
+      pieces: [gibSlot(it.id), gibSlot(others.length ? others[0].id : '')] };
     plGibsonHtml();
     document.getElementById('ln-modal-bg').classList.add('open');
+  }
+  function gibSlot(id) {
+    return { id: id, method: 'pcr', from: '', to: '', enz: [], pick: 0, restoreL: false, restoreR: false };
   }
   function gibSources() {
     var it = rec();
     return [it].concat((getInventory().plasmids || []).filter(function (x) { return x.id !== it.id && P.clean(x.seq || '').length; }));
   }
-  function gibFragments() {
+  function gibSource(pc) {
     var all = gibSources();
+    return all.filter(function (x) { return x.id === pc.id; })[0] || null;
+  }
+  // Each slot turned into a piece, or the reason it could not be.
+  function gibBuild() {
     return gib.pieces.map(function (pc, i) {
-      var src = all.filter(function (x) { return x.id === pc.id; })[0];
-      if (!src) return null;
-      var p = asPlasmid(src), len = p.seq.length;
-      var a = pc.from === '' ? 0 : Math.max(0, Math.min(len, parseInt(pc.from, 10) - 1 || 0));
-      var b = pc.to === '' ? len : Math.max(1, Math.min(len, parseInt(pc.to, 10) || len));
-      var seq = b > a ? p.seq.slice(a, b) : p.seq.slice(a) + p.seq.slice(0, b);
-      var feats = [];
-      (p.features || []).forEach(function (f) {
-        if (P.wraps(f)) return;
-        if (f.start >= a && f.end <= b) feats.push({ name: f.name, type: f.type, start: f.start - a, end: f.end - a, strand: f.strand, color: f.color });
-      });
-      return { name: (src.name || 'piece ' + (i + 1)) + (pc.from || pc.to ? ' ' + (a + 1) + '–' + b : ''),
-        seq: seq, features: feats, srcName: src.name, len: seq.length };
+      var src = gibSource(pc);
+      if (!src) return { ok: false, error: 'Choose a plasmid for ' + (i ? 'insert ' + i : 'the vector') + '.' };
+      var p = asPlasmid(src);
+      var r = P.gibsonPiece(p, { method: pc.method, from: pc.from, to: pc.to,
+        enzymes: pc.enz.filter(Boolean), fragment: pc.pick,
+        restoreLeft: pc.restoreL, restoreRight: pc.restoreR });
+      if (r.ok) { r.piece.srcName = src.name || 'Untitled'; r.piece.plasmid = p; }
+      return r;
     });
   }
+  function gibOpts() {
+    return { overlapMode: gib.mode, overlap: gib.overlap, overlapTm: gib.overlapTm,
+      annealTm: gib.tm, ratio: gib.ratio, vectorPmol: gib.vectorPmol };
+  }
+
   function plGibsonHtml() {
     var all = gibSources();
-    var frags = gibFragments();
+    var built = gibBuild();
     var html = '<button class="ln-close-btn" onclick="closeModal()">×</button><h3>Gibson assembly</h3>' +
-      '<p class="ln-bulk-intro">Pieces are joined in the order below, closing into a circle. Each piece’s forward primer carries the end of the piece before it, so the two products share that stretch — which is what Gibson needs. Twenty to forty bases is the usual overlap.</p>' +
+      '<p class="ln-bulk-intro">The pieces are joined in the order below and close into a circle. Say how each one ' +
+      'is made and the primers follow: a piece amplified by PCR carries the homology on its tails, a piece cut out ' +
+      'with enzymes carries nothing and has its ends picked up by the pieces either side. Fifteen to thirty bases ' +
+      'of overlap is the usual range, and it has to anneal at the 50 °C the reaction runs at.</p>' +
       '<div class="ln-form-grid">' +
-        '<div class="ln-form-row"><label>Overlap (bases)</label><input type="number" id="gib-ovl" min="15" max="60" value="' + gib.overlap + '" onchange="plGibsonSet()"></div>' +
-        '<div class="ln-form-row"><label>Annealing Tm to aim for (°C)</label><input type="number" id="gib-tm" min="50" max="72" value="' + gib.tm + '" onchange="plGibsonSet()"></div>' +
+        '<div class="ln-form-row"><label>Overlap</label><select onchange="plGibsonMode(this.value)">' +
+          '<option value="length"' + (gib.mode === 'length' ? ' selected' : '') + '>A fixed length</option>' +
+          '<option value="tm"' + (gib.mode === 'tm' ? ' selected' : '') + '>As long as its Tm needs</option>' +
+        '</select></div>' +
+        (gib.mode === 'tm'
+          ? '<div class="ln-form-row"><label>Overlap Tm to reach (°C)</label><input type="number" id="gib-otm" min="40" max="70" value="' + gib.overlapTm + '" onchange="plGibsonSet()"></div>'
+          : '<div class="ln-form-row"><label>Overlap (bases)</label><input type="number" id="gib-ovl" min="15" max="60" value="' + gib.overlap + '" onchange="plGibsonSet()"></div>') +
+        '<div class="ln-form-row"><label>Primer annealing Tm (°C)</label><input type="number" id="gib-tm" min="50" max="72" value="' + gib.tm + '" onchange="plGibsonSet()"></div>' +
       '</div>';
+
     gib.pieces.forEach(function (pc, n) {
-      var f = frags[n];
+      var src = gibSource(pc), p = src ? asPlasmid(src) : null;
+      var r = built[n];
       html += '<div class="pl-clone-box"><div class="ln-form-section">' + (n ? 'Insert ' + n : 'Vector') +
         (gib.pieces.length > 2 ? ' <button class="ln-icon-btn danger" onclick="plGibsonDrop(' + n + ')">✕</button>' : '') + '</div>' +
-        '<div class="ln-form-grid"><div class="ln-form-row"><label>From</label><select onchange="plGibsonSrc(' + n + ',this.value)">' +
-          all.map(function (o) { return '<option value="' + esc(o.id) + '"' + (o.id === pc.id ? ' selected' : '') + '>' + esc(o.name || 'Untitled') + '</option>'; }).join('') +
-        '</select></div><div class="ln-form-row"><label>Bases (leave empty for all)</label>' +
-          '<div style="display:flex;gap:.4rem;"><input type="number" placeholder="from" value="' + esc(pc.from) + '" onchange="plGibsonRange(' + n + ',0,this.value)">' +
-          '<input type="number" placeholder="to" value="' + esc(pc.to) + '" onchange="plGibsonRange(' + n + ',1,this.value)"></div></div></div>' +
-        '<div class="hint">' + (f ? f.len.toLocaleString() + ' bp · ' + f.features.length + ' feature' + (f.features.length === 1 ? '' : 's') : 'no sequence') + '</div></div>';
+        '<div class="ln-form-grid">' +
+          '<div class="ln-form-row"><label>From</label><select onchange="plGibsonSrc(' + n + ',this.value)">' +
+            all.map(function (o) { return '<option value="' + esc(o.id) + '"' + (o.id === pc.id ? ' selected' : '') + '>' + esc(o.name || 'Untitled') + '</option>'; }).join('') +
+          '</select></div>' +
+          '<div class="ln-form-row"><label>How this piece is made</label><select onchange="plGibsonMethod(' + n + ',this.value)">' +
+            '<option value="pcr"' + (pc.method === 'pcr' ? ' selected' : '') + '>Amplified by PCR</option>' +
+            '<option value="digest"' + (pc.method === 'digest' ? ' selected' : '') + '>Cut out with enzymes</option>' +
+            (p && p.topology === 'linear' ? '<option value="asis"' + (pc.method === 'asis' ? ' selected' : '') + '>Used as it comes (gBlock)</option>' : '') +
+          '</select></div>' +
+        '</div>';
+
+      if (pc.method === 'pcr' && p) {
+        var len = p.seq.length;
+        html += '<div class="ln-form-grid">' +
+          '<div class="ln-form-row"><label>First base</label><input type="number" min="1" max="' + len + '" placeholder="1" value="' + esc(pc.from) + '" onchange="plGibsonRange(' + n + ',0,this.value)"></div>' +
+          '<div class="ln-form-row"><label>Last base</label><input type="number" min="1" max="' + len + '" placeholder="' + len + '" value="' + esc(pc.to) + '" onchange="plGibsonRange(' + n + ',1,this.value)"></div>' +
+          '</div>';
+        if (p.topology === 'circular') {
+          html += '<div class="hint">' + len.toLocaleString() + ' bp, circular. Leave both empty for the whole plasmid. ' +
+            'A last base lower than the first runs past the origin, which is how you take a whole backbone opened ' +
+            'somewhere other than base 1 — ' +
+            '<button class="ln-icon-btn" onclick="plGibsonWhole(' + n + ')">open the whole plasmid at the first base</button>.</div>';
+        }
+      } else if (pc.method === 'digest' && p) {
+        var d = P.gibsonCut(p, pc.enz.filter(Boolean));
+        html += '<div class="ln-form-grid">' +
+          '<div class="ln-form-row"><label>First enzyme</label><select onchange="plGibsonEnz(' + n + ',0,this.value)">' + cutterOptions(p, pc.enz, 0) + '</select></div>' +
+          '<div class="ln-form-row"><label>Second enzyme (optional)</label><select onchange="plGibsonEnz(' + n + ',1,this.value)">' + cutterOptions(p, pc.enz, 1) + '</select></div>' +
+          '</div>';
+        if (d.fragments.length === 1 && d.fragments[0].linearised) {
+          html += '<div class="hint">One cut: the plasmid comes out as a single ' +
+            d.fragments[0].len.toLocaleString() + ' bp linear molecule, ' +
+            esc(P.describeEnd(d.fragments[0].left)) + ' at both ends.</div>';
+          gib.pieces[n].pick = 0;
+        } else {
+          html += fragChoice(d.fragments, pc.pick, { name: 'gibfrag' + n, call: 'plGibsonPick.bind(null,' + n + ')' });
+        }
+        var f = d.fragments[pc.pick];
+        if (f && (f.leftHalf || f.rightHalf)) {
+          html += '<div class="ln-form-grid">' +
+            (f.leftHalf ? '<label class="pl-check"><input type="checkbox"' + (pc.restoreL ? ' checked' : '') +
+              ' onchange="plGibsonRestore(' + n + ',0,this.checked)"> Put the ' + esc(f.left.enzyme) +
+              ' site back at the start (adds ' + esc(f.leftHalf.beforeCut) + ')</label>' : '') +
+            (f.rightHalf ? '<label class="pl-check"><input type="checkbox"' + (pc.restoreR ? ' checked' : '') +
+              ' onchange="plGibsonRestore(' + n + ',1,this.checked)"> Put the ' + esc(f.right.enzyme) +
+              ' site back at the end (adds ' + esc(f.rightHalf.afterCut) + ')</label>' : '') +
+            '</div>';
+        }
+      }
+
+      if (r && r.ok) {
+        var pce = r.piece;
+        html += '<div class="hint">' + pce.seq.length.toLocaleString() + ' bp' +
+          (pce.method === 'pcr' ? ' · bases ' + pce.from.toLocaleString() + '–' + pce.to.toLocaleString() +
+            (pce.wraps ? ' <strong>past the origin</strong>' : '') + ' · two primers'
+           : pce.method === 'digest' ? ' · ' + esc(P.describeEnd(pce.left)) + ' → ' + esc(P.describeEnd(pce.right)) + ' · no primers'
+           : ' · used as it comes') + '</div>' + featureChips(pce.features);
+      } else if (r) {
+        html += '<div class="ln-bulk-note error">' + esc(r.error) + '</div>';
+      }
+      html += '</div>';
     });
+
     if (gib.pieces.length < 8) html += '<button class="ln-add-btn ghost" onclick="plGibsonAdd()">+ Add an insert (up to seven)</button>';
     html += '<div id="gib-out"></div>' +
       '<div class="ln-modal-actions"><button class="ln-modal-cancel" onclick="closeModal()">Cancel</button>' +
       '<button class="ln-modal-save" onclick="plGibsonRun()">Design the primers</button></div>';
     document.getElementById('ln-modal-content').innerHTML = html;
   }
+
   function plGibsonSet() {
-    gib.overlap = +document.getElementById('gib-ovl').value || 25;
-    gib.tm = +document.getElementById('gib-tm').value || 60;
+    var v = function (id, fallback) { var el = document.getElementById(id); return el ? (+el.value || fallback) : fallback; };
+    gib.overlap = v('gib-ovl', gib.overlap);
+    gib.overlapTm = v('gib-otm', gib.overlapTm);
+    gib.tm = v('gib-tm', gib.tm);
+    gib.ratio = v('gib-ratio', gib.ratio);
+    gib.vectorPmol = v('gib-pmol', gib.vectorPmol);
   }
-  function plGibsonSrc(n, id) { gib.pieces[n].id = id; plGibsonHtml(); }
+  function plGibsonMode(m) { plGibsonSet(); gib.mode = m === 'tm' ? 'tm' : 'length'; plGibsonHtml(); }
+  function plGibsonSrc(n, id) {
+    // Enzymes that cut one plasmid rarely cut the next one the same way, so
+    // the digest starts again rather than silently picking another fragment.
+    gib.pieces[n] = gibSlot(id);
+    plGibsonHtml();
+  }
+  function plGibsonMethod(n, m) {
+    var pc = gib.pieces[n];
+    pc.method = m; pc.pick = 0; pc.restoreL = false; pc.restoreR = false;
+    plGibsonHtml();
+  }
   function plGibsonRange(n, which, v) { gib.pieces[n][which ? 'to' : 'from'] = v; plGibsonHtml(); }
-  function plGibsonAdd() { var all = gibSources(); gib.pieces.push({ id: all.length > 1 ? all[1].id : all[0].id, from: '', to: '' }); plGibsonHtml(); }
+  function plGibsonWhole(n) {
+    var pc = gib.pieces[n], src = gibSource(pc);
+    if (!src) return;
+    var len = P.clean(src.seq || '').length;
+    var a = parseInt(pc.from, 10);
+    if (!(a >= 1 && a <= len)) a = 1;
+    pc.from = String(a);
+    pc.to = String(a === 1 ? len : a - 1);     // all the way round and back
+    plGibsonHtml();
+  }
+  function plGibsonEnz(n, slot, val) {
+    var pc = gib.pieces[n];
+    pc.enz[slot] = val;
+    pc.restoreL = false; pc.restoreR = false;
+    /* Start on the biggest piece. Cutting a vector out of its polylinker
+       leaves the backbone and a few dozen bases of MCS, and nobody has ever
+       wanted the MCS — offering it first only invites a design built on the
+       wrong fragment. */
+    pc.pick = 0;
+    var src = gibSource(pc);
+    if (src) {
+      var d = P.gibsonCut(asPlasmid(src), pc.enz.filter(Boolean));
+      d.fragments.forEach(function (f, i) { if (f.len > d.fragments[pc.pick].len) pc.pick = i; });
+    }
+    plGibsonHtml();
+  }
+  function plGibsonPick(n, i) { gib.pieces[n].pick = i; plGibsonHtml(); }
+  function plGibsonRestore(n, which, on) { gib.pieces[n][which ? 'restoreR' : 'restoreL'] = !!on; plGibsonHtml(); }
+  function plGibsonAdd() {
+    var all = gibSources();
+    gib.pieces.push(gibSlot(all.length > 1 ? all[1].id : all[0].id));
+    plGibsonHtml();
+  }
   function plGibsonDrop(n) { gib.pieces.splice(n, 1); plGibsonHtml(); }
+
   function plGibsonRun() {
     plGibsonSet();
-    var frags = gibFragments().filter(Boolean);
-    var res = P.designGibson(frags, { overlap: gib.overlap, annealTm: gib.tm });
     var out = document.getElementById('gib-out');
+    var built = gibBuild();
+    var bad = built.filter(function (r) { return !r.ok; })[0];
+    if (bad) { out.innerHTML = '<div class="ln-bulk-note error">' + esc(bad.error) + '</div>'; return; }
+    var pieces = built.map(function (r) { return r.piece; });
+    var res = P.designGibson(pieces, gibOpts());
     if (res.error) { out.innerHTML = '<div class="ln-bulk-note error">' + esc(res.error) + '</div>'; return; }
     gib.result = res;
-    out.innerHTML = '<div class="ln-bulk-note ok"><strong>' + res.product.seq.length.toLocaleString() + ' bp</strong> circular · ' +
-      res.pieces + ' pieces · ' + res.junctions.length + ' joins of ' + res.overlap + ' bases · ' +
-      res.product.features.length + ' feature' + (res.product.features.length === 1 ? '' : 's') + ' carried over</div>' +
-      '<div style="max-height:34vh;overflow:auto;"><table class="ln-table"><thead><tr><th>Primer</th><th>Sequence (overlap pale)</th><th>Length</th><th>Anneal Tm</th><th></th></tr></thead><tbody>' +
-      res.primers.map(function (pr, i) {
+    gib.built = pieces;
+
+    var lens = res.junctions.map(function (j) { return j.len; });
+    var spread = Math.min.apply(null, lens) === Math.max.apply(null, lens)
+      ? lens[0] + ' bases' : Math.min.apply(null, lens) + '–' + Math.max.apply(null, lens) + ' bases';
+    var html = '<div class="ln-bulk-note ok"><strong>' + res.product.seq.length.toLocaleString() + ' bp</strong> circular · ' +
+      res.pieces + ' pieces · ' + res.junctions.length + ' joins of ' + spread + ' · ' +
+      res.primers.length + ' primer' + (res.primers.length === 1 ? '' : 's') + ' to order · ' +
+      res.product.features.length + ' feature' + (res.product.features.length === 1 ? '' : 's') + ' carried over</div>';
+
+    /* Which primer carries each overlap goes under the join rather than in a
+       column of its own: it is a sentence, not a value, and five columns of
+       sequence do not fit a dialog. */
+    html += '<div class="ln-form-section">The joins</div>' +
+      '<div style="max-height:26vh;overflow:auto;"><table class="ln-table"><thead><tr><th>Join</th><th>Shared sequence</th><th>Length</th><th>Tm</th></tr></thead><tbody>' +
+      res.junctions.map(function (j) {
+        var carrier = res.parts[j.carrier.piece];
+        return '<tr><td>' + esc(j.from) + ' → ' + esc(j.to) +
+            '<div class="hint">on the ' + esc(carrier ? carrier.name : '') + ' ' + j.carrier.dir + ' primer' +
+            (j.restore ? ', with the ' + esc(j.restoredBy) + ' site put back' : '') + '</div></td>' +
+          '<td><code class="pl-seq-out">' + esc(j.seq) +
+            (j.restore ? '<span class="pcr-tailtext">' + esc(j.restore) + '</span>' : '') + '</code></td>' +
+          '<td class="ln-nowrap">' + j.len + ' nt</td>' +
+          '<td class="ln-nowrap">' + j.tm.toFixed(1) + ' °C</td></tr>';
+      }).join('') + '</tbody></table></div>';
+
+    html += '<div class="ln-form-section">The primers to order</div>' +
+      '<div style="max-height:30vh;overflow:auto;"><table class="ln-table"><thead><tr><th>Primer</th><th>Sequence (tail pale)</th><th>Length</th><th>Anneal Tm</th><th></th></tr></thead><tbody>' +
+      res.primers.map(function (pr) {
         return '<tr><td class="ln-nowrap">' + esc(pr.name) + '</td>' +
           '<td><code class="pl-seq-out">' + (pr.tail ? '<span class="pcr-tailtext">' + esc(pr.tail) + '</span>' : '') + esc(pr.anneal) + '</code></td>' +
           '<td class="ln-nowrap">' + pr.seq.length + ' nt</td>' +
           '<td class="ln-nowrap">' + pr.tmAnneal.toFixed(1) + ' °C</td>' +
           '<td><button class="ln-icon-btn" onclick="plCopyText(\'' + pr.seq + '\')">Copy</button></td></tr>';
-      }).join('') + '</tbody></table></div>' +
-      '<div class="ln-form-row" style="margin-top:.6rem;"><label>Name for the assembled plasmid</label>' +
-      '<input id="gib-name" value="' + esc(frags.map(function (f) { return f.srcName || f.name; }).join(' + ')) + '"></div>' +
+      }).join('') + '</tbody></table></div>';
+    if (!res.primers.length) html += '<div class="hint">Nothing to order: every piece is cut out rather than amplified.</div>';
+
+    html += gibAmountsHtml(res);
+
+    if (res.warnings.length) {
+      html += '<div class="ln-bulk-note error"><strong>Worth a second look</strong><ul>' +
+        res.warnings.map(function (w) { return '<li>' + esc(w) + '</li>'; }).join('') + '</ul></div>';
+    }
+    if (res.bench && res.bench.length) {
+      html += '<div class="ln-bulk-note"><strong>At the bench</strong><ul>' +
+        res.bench.map(function (w) { return '<li>' + esc(w) + '</li>'; }).join('') + '</ul></div>';
+    }
+
+    html += '<div class="ln-form-row" style="margin-top:.6rem;"><label>Name for the assembled plasmid</label>' +
+      '<input id="gib-name" value="' + esc(pieces.map(function (f) { return f.srcName || f.name; }).join(' + ')) + '"></div>' +
       '<button class="ln-modal-save" onclick="plGibsonCreate()">Create the plasmid</button>' +
       '<button class="ln-icon-btn" onclick="plCopyText(window.__gibAll)">Copy every primer</button>';
+    out.innerHTML = html;
     window.__gibAll = res.primers.map(function (pr) { return pr.name + '\t' + pr.seq; }).join('\n');
   }
+
+  /* How much of each piece goes in the tube. Gibson is set up in pmol, not
+     in ng: the vector low, the inserts in excess, and 0.03–0.2 pmol of DNA
+     in all. The ng column is only there because that is what the Nanodrop
+     reads. */
+  function gibAmountsHtml(res) {
+    var a = res.amounts;
+    return '<div class="ln-form-section">Setting up the reaction</div>' +
+      '<div class="ln-form-grid">' +
+        '<div class="ln-form-row"><label>Insert : vector</label><input type="number" id="gib-ratio" min="1" max="10" step="0.5" value="' + a.ratio + '" onchange="plGibsonAmountsAgain()"></div>' +
+        '<div class="ln-form-row"><label>Vector (pmol)</label><input type="number" id="gib-pmol" min="0.01" max="0.5" step="0.01" value="' + a.vectorPmol + '" onchange="plGibsonAmountsAgain()"></div>' +
+      '</div>' +
+      '<table class="ln-table"><thead><tr><th>Piece</th><th>Length</th><th>pmol</th><th>ng</th></tr></thead><tbody>' +
+      a.rows.map(function (r) {
+        return '<tr><td>' + esc(r.name) + ' <span class="hint">' + r.role + '</span></td>' +
+          '<td class="ln-nowrap">' + r.bp.toLocaleString() + ' bp</td>' +
+          '<td class="ln-nowrap">' + r.pmol.toFixed(3) + '</td>' +
+          '<td class="ln-nowrap">' + r.ng.toFixed(1) + ' ng</td></tr>';
+      }).join('') + '</tbody></table>' +
+      '<div class="hint">' + a.totalPmol.toFixed(2) + ' pmol of DNA in all, in ' + a.volume +
+      ' µL with the master mix, ' + a.minutes + ' minutes at 50 °C.</div>';
+  }
+  function plGibsonAmountsAgain() {
+    plGibsonSet();
+    if (gib.result) plGibsonRun();
+  }
+
   function plGibsonCreate() {
     var res = gib && gib.result;
     if (!res) return;
     var me = currentUser() ? currentUser().name : 'Unknown';
     var seq = res.product.seq;
-    var frags = gibFragments().filter(Boolean);
+    var pieces = gib.built || [];
+    var how = pieces.map(function (f) {
+      return (f.srcName || f.name) + ' ' + (f.method === 'digest' ? 'cut with ' + (f.enzymes || []).join(' + ')
+        : f.method === 'asis' ? 'as it comes' : 'amplified ' + f.from + '–' + f.to + (f.wraps ? ' past the origin' : ''));
+    }).join('; ');
     var item = { id: uid(), name: g('gib-name') || 'Gibson product', seq: seq, topology: 'circular', len: seq.length,
       features: res.product.features.map(function (f) { return P.normFeature(f, seq.length); }).filter(Boolean),
       owner: me, addedBy: me,
       primers: res.primers.map(function (pr) { return { name: pr.name, seq: pr.seq }; }),
       history: historyRecord('Gibson assembly', res.overlap + ' base overlaps',
-        historyPieces(frags.map(function (f) { return f.seq; }),
-          frags.map(function (f) { return f.name; }),
+        historyPieces(pieces.map(function (f) { return f.seq; }),
+          pieces.map(function (f) { return f.name; }),
           gib.pieces.map(function (pc) { return pc.id; }))),
-      notes: 'Designed as a Gibson assembly of ' + res.pieces + ' pieces with ' + res.overlap +
-        ' base overlaps in the Lab Notebook on ' + new Date().toISOString().slice(0, 10) + '.' };
+      notes: 'Designed as a Gibson assembly of ' + res.pieces + ' pieces in the Lab Notebook on ' +
+        new Date().toISOString().slice(0, 10) + '. ' + how + '. Overlaps ' +
+        (res.overlapMode === 'tm' ? 'set by melting temperature' : 'set to ' + res.overlap + ' bases') + '.' };
     DB.upsertInventory('plasmids', item).then(function () {
       gib = null; closeModal(); renderInventory('plasmids'); openPlasmid(item.id);
     }, function (e) { alert('Could not create the plasmid: ' + e.message); });
@@ -4443,11 +4652,18 @@
   window.plGelDropLane = plGelDropLane;
   window.plGelDownload = plGelDownload;
   window.plGibsonSet = plGibsonSet;
+  window.plGibsonMode = plGibsonMode;
   window.plGibsonSrc = plGibsonSrc;
+  window.plGibsonMethod = plGibsonMethod;
   window.plGibsonRange = plGibsonRange;
+  window.plGibsonWhole = plGibsonWhole;
+  window.plGibsonEnz = plGibsonEnz;
+  window.plGibsonPick = plGibsonPick;
+  window.plGibsonRestore = plGibsonRestore;
   window.plGibsonAdd = plGibsonAdd;
   window.plGibsonDrop = plGibsonDrop;
   window.plGibsonRun = plGibsonRun;
+  window.plGibsonAmountsAgain = plGibsonAmountsAgain;
   window.plGibsonCreate = plGibsonCreate;
   window.plHistoryColour = plHistoryColour;
   window.openPlasmid = openPlasmid;

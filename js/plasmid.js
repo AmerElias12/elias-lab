@@ -1009,9 +1009,23 @@
         left: left, right: right, features: carryFeatures({ seq: seq, features: p.features }, from, to, fragLen) });
     }
     if (circular) {
-      for (var i = 0; i < sites.length; i++) {
-        var nxt = sites[(i + 1) % sites.length];
-        build(sites[i].cutTop, nxt.cutTop, cutEnd(seq, len, sites[i]), cutEnd(seq, len, nxt));
+      /* One cut in a circle does not make two pieces: it makes one linear
+         molecule the length of the whole plasmid, with the same enzyme at
+         both ends. Walking the sites in pairs would ask for the stretch from
+         a cut back to itself, which measures zero, so the plasmid came back
+         as no fragments at all — which is to say a linearised vector could
+         not be got out of this function. */
+      if (sites.length === 1) {
+        var only = sites[0], ends = cutEnd(seq, len, only);
+        frags.push({ start: only.cutTop, end: only.cutTop, len: len,
+          seq: seq.slice(only.cutTop) + seq.slice(0, only.cutTop),
+          left: ends, right: ends, linearised: true,
+          features: carryFeatures({ seq: seq, features: p.features }, only.cutTop, only.cutTop, len) });
+      } else {
+        for (var i = 0; i < sites.length; i++) {
+          var nxt = sites[(i + 1) % sites.length];
+          build(sites[i].cutTop, nxt.cutTop, cutEnd(seq, len, sites[i]), cutEnd(seq, len, nxt));
+        }
       }
     } else {
       build(0, sites[0].cutTop, { type: 'end' }, cutEnd(seq, len, sites[0]));
@@ -1295,59 +1309,428 @@
   }
 
   // ---------- Gibson assembly ----------
-  /* Primers for joining fragments end to end. Each junction is made by hanging
-     the end of the piece before it onto the 5' end of the next piece's forward
-     primer, so the two products share that stretch. Overlaps of 20-40 bases and
-     an annealing part near 60 C are what the Gibson and NEBuilder protocols
-     ask for; both are adjustable. */
+  /* A Gibson design the way SnapGene lays one out: you say how each piece is
+     made, and the primers follow from that.
+
+     Three ways to make a piece:
+
+       pcr      amplified off a plasmid between any two bases. On a circular
+                template the product may run past the origin, so "from 4,100
+                to 300" is a perfectly good backbone and needs no excuse.
+       digest   cut out of a plasmid with one or two enzymes. Nothing is
+                ordered for it: the homology for both of its ends is carried
+                on the primers of the pieces either side.
+       asis     a linear piece used as it comes - a gBlock, or a fragment
+                already cut and gel-purified.
+
+     Every piece is held as the stretch of the TOP strand between its two
+     ends, so the pieces of one plasmid tile it exactly once and no base is
+     counted twice across a junction. A 5' overhang left by an enzyme is not
+     part of that stretch and does not need to be: T5 exonuclease chews the
+     5' end of every piece back before anything anneals, so the overhang is
+     gone long before the join is made. What survives to be joined is the
+     double-stranded part, which is what the top strand gives.
+
+     Homology sits on ONE side of each junction. For the join from piece A to
+     piece B the natural carrier is B's forward primer, which takes the last
+     bases of A as a 5' tail. If B is a digested piece and can carry nothing,
+     the same homology goes on A's reverse primer instead, as the reverse
+     complement of B's first bases. That second case is the everyday one: a
+     vector cut with EcoRI and HindIII, gel-purified once, and reused with
+     insert after insert whose two primers carry the vector's ends.
+
+     The SnapGene guide asks for 15 to 30 bases of homology that anneal at
+     the 50 C reaction temperature - longer for four or more pieces, or for
+     long ones - and an annealing part that meets ordinary PCR criteria. The
+     overlap can be set here either way: a fixed length, or grown until its
+     melting temperature reaches a target. */
+
+  var GIB_MIN_OVERLAP = 15, GIB_MAX_OVERLAP = 60;
+
+  /* The two halves a cut leaves of a recognition site.
+
+     Cutting EcoRI (G^AATTC) and dropping an insert in destroys the site: the
+     piece on the left keeps G, the piece on the right keeps AATTC, and the
+     insert sits between two halves that no longer add up to anything. Giving
+     back the missing half in the neighbouring primer's tail puts the site
+     back, which is worth doing when the site is wanted again later.
+
+     Only for enzymes that cut inside their own site. A Type IIS enzyme cuts
+     at a distance, so there is no half to give back. */
+  function halfSites(seq, len, site) {
+    var inside = site.end > site.start
+      ? site.cutTop > site.start && site.cutTop < site.end
+      : site.cutTop > site.start || site.cutTop < site.end;
+    if (!inside) return null;
+    return {
+      // what the piece ending at this cut is missing from its right end
+      afterCut: sliceCirc(seq, site.cutTop, site.end, len),
+      // what the piece starting at this cut is missing from its left end
+      beforeCut: sliceCirc(seq, site.start, site.cutTop, len)
+    };
+  }
+
+  /* Cut a plasmid for Gibson: the usual digest, with each fragment end told
+     which half of its site went missing, so the screen can offer to put it
+     back. */
+  function gibsonCut(p, enzymeNames) {
+    var seq = clean(p.seq || ''), len = seq.length;
+    var d = digest(p, enzymeNames);
+    if (!d.fragments.length) return { fragments: [], sites: d.sites };
+    var byCut = {};
+    d.sites.forEach(function (s) { if (!byCut[s.cutTop]) byCut[s.cutTop] = s; });
+    d.fragments.forEach(function (f) {
+      var ls = byCut[f.start], rs = byCut[f.end];
+      f.leftHalf = ls ? halfSites(seq, len, ls) : null;
+      f.rightHalf = rs ? halfSites(seq, len, rs) : null;
+    });
+    return d;
+  }
+
+  /* One piece of an assembly, worked out from the plasmid it comes from and
+     how it is to be made.
+
+     spec = { method, from, to, enzymes, fragment, restoreLeft, restoreRight }
+     with `from` and `to` counted the way the sequence is shown, from 1, and
+     `to` included. to < from means the product runs past the origin.
+
+     Returns { ok, error } or { ok: true, piece }. */
+  function gibsonPiece(p, spec) {
+    spec = spec || {};
+    var seq = clean(p.seq || ''), len = seq.length;
+    var name = p.name || 'piece';
+    if (!len) return { ok: false, error: '“' + name + '” has no sequence.' };
+    var circular = p.topology === 'circular';
+    var method = spec.method || 'pcr';
+
+    if (method === 'asis') {
+      return { ok: true, piece: { name: name, srcName: p.name, method: 'asis', seq: seq,
+        features: (p.features || []).map(function (f) { return { name: f.name, type: f.type, start: f.start, end: f.end, strand: f.strand, color: f.color }; }).filter(function (f) { return f.end > f.start; }),
+        primers: false, from: 1, to: len,
+        left: { kind: 'end' }, right: { kind: 'end' },
+        note: 'used as it comes, no PCR' } };
+    }
+
+    if (method === 'digest') {
+      var names = (spec.enzymes || []).filter(Boolean);
+      if (!names.length) return { ok: false, error: 'Choose an enzyme to cut “' + name + '” with.' };
+      var d = gibsonCut(p, names);
+      if (!d.fragments.length) {
+        return { ok: false, error: names.join(' and ') + ' do' + (names.length > 1 ? '' : 'es') +
+          ' not cut “' + name + '”.' };
+      }
+      var idx = Math.max(0, Math.min(d.fragments.length - 1, spec.fragment || 0));
+      var f = d.fragments[idx];
+      var piece = { name: name + ' cut with ' + names.join(' + '), srcName: p.name, method: 'digest',
+        seq: f.seq, features: f.features, primers: false,
+        from: f.start + 1, to: f.end || len, fragmentIndex: idx, fragments: d.fragments.length,
+        enzymes: names, cutSites: d.sites.length,
+        left: { kind: 'cut', enzyme: f.left.enzyme, type: f.left.type, ohang: f.left.ohang,
+          restore: !!(spec.restoreLeft && f.leftHalf), missing: f.leftHalf ? f.leftHalf.beforeCut : '' },
+        right: { kind: 'cut', enzyme: f.right.enzyme, type: f.right.type, ohang: f.right.ohang,
+          restore: !!(spec.restoreRight && f.rightHalf), missing: f.rightHalf ? f.rightHalf.afterCut : '' } };
+      // A linear template has two ends that no enzyme made.
+      if (f.left.type === 'end') piece.left = { kind: 'end' };
+      if (f.right.type === 'end') piece.right = { kind: 'end' };
+      return { ok: true, piece: piece };
+    }
+
+    // PCR: any stretch of the template, running past the origin if it wants to.
+    var a = spec.from === '' || spec.from == null ? 1 : parseInt(spec.from, 10);
+    var b = spec.to === '' || spec.to == null ? len : parseInt(spec.to, 10);
+    if (!(a >= 1 && a <= len) || !(b >= 1 && b <= len)) {
+      return { ok: false, error: 'For “' + name + '”, give two bases between 1 and ' + len.toLocaleString() + '.' };
+    }
+    var start = a - 1, end = b;                 // half-open, 0-based
+    var wraps = b < a;
+    if (wraps && !circular) {
+      return { ok: false, error: '“' + name + '” is linear, so a product cannot run past its end.' };
+    }
+    var pseq = wraps ? seq.slice(start) + seq.slice(0, end) : seq.slice(start, end);
+    if (!pseq.length) return { ok: false, error: 'The stretch chosen from “' + name + '” is empty.' };
+    return { ok: true, piece: { name: name + ' ' + a.toLocaleString() + '–' + b.toLocaleString() +
+        (wraps ? ' (past the origin)' : ''), srcName: p.name, method: 'pcr',
+      seq: pseq, features: carryFeatures({ seq: seq, features: p.features || [] }, start, end, pseq.length,
+        'Only partly inside the product'),
+      primers: true, from: a, to: b, wraps: wraps, template: p,
+      left: { kind: 'pcr' }, right: { kind: 'pcr' } } };
+  }
+
+  /* How long the shared stretch at one junction should be. `pick(n)` gives
+     the n bases that would be shared, which is the end of the upstream piece
+     when the tail rides on a forward primer and the start of the downstream
+     piece when it rides on a reverse one. By length it is simply the number
+     asked for; by Tm it grows from the floor until the stretch melts at the
+     target, so a GC-rich junction gets a short overlap and an AT-rich one a
+     long one. */
+  function gibOverlapLen(pick, cap, o) {
+    var floor = Math.min(o.min, cap);
+    if (o.mode === 'tm') {
+      for (var n = floor; n <= cap; n++) if (tm(pick(n)) >= o.overlapTm) return n;
+      return cap;
+    }
+    return Math.max(floor, Math.min(o.overlap, cap));
+  }
+
+  // The shortest stretch at one end of a piece whose Tm reaches the target.
+  function gibAnneal(seq, fromEnd, target, minA, maxA) {
+    var cap = Math.min(maxA, seq.length);
+    for (var n = Math.min(minA, cap); n <= cap; n++) {
+      var sub = fromEnd ? seq.slice(seq.length - n) : seq.slice(0, n);
+      if (tm(sub) >= target) return n;
+    }
+    return cap;
+  }
+
+  /* A crude hairpin check: the longest stretch near the 3' end that pairs
+     with something else in the same primer. Six or more paired bases is the
+     point at which a primer starts folding on itself instead of annealing. */
+  function selfPairs(pr) {
+    var best = 0;
+    for (var w = 5; w <= Math.min(10, Math.floor(pr.length / 2)); w++) {
+      for (var i = 0; i + w <= pr.length; i++) {
+        var rc = revcomp(pr.slice(i, i + w));
+        var rest = pr.slice(0, i) + '|' + pr.slice(i + w);
+        if (rest.indexOf(rc) >= 0) best = Math.max(best, w);
+      }
+    }
+    return best;
+  }
+
+  function longestRun(s) {
+    var best = 1, run = 1;
+    for (var i = 1; i < s.length; i++) {
+      run = s[i] === s[i - 1] ? run + 1 : 1;
+      if (run > best) best = run;
+    }
+    return s.length ? best : 0;
+  }
+
+  /* Amounts for the tube. NEBuilder and Gibson both work in pmol, not ng:
+     0.03-0.2 pmol of total DNA in 20 uL, the vector at the lower end and the
+     inserts in excess. A pmol of double-stranded DNA weighs 0.65 ng per base
+     pair, which is where the ng column comes from. */
+  function gibsonAmounts(pieces, opts) {
+    opts = opts || {};
+    var vectorPmol = opts.vectorPmol || 0.05;
+    var ratio = opts.ratio == null ? 2 : opts.ratio;
+    var vecIndex = opts.vector == null ? 0 : opts.vector;
+    var rows = pieces.map(function (f, i) {
+      var pmol = i === vecIndex ? vectorPmol : vectorPmol * ratio;
+      return { name: f.name, bp: f.seq.length, pmol: pmol, ng: pmol * 0.65 * f.seq.length,
+        role: i === vecIndex ? 'vector' : 'insert' };
+    });
+    var totalPmol = rows.reduce(function (s, r) { return s + r.pmol; }, 0);
+    return { rows: rows, totalPmol: totalPmol, ratio: ratio, vectorPmol: vectorPmol,
+      volume: opts.volume || 20,
+      minutes: pieces.length >= 4 || pieces.some(function (f) { return f.seq.length > 10000; }) ? 60 : 15 };
+  }
+
+  /**
+   * Design a Gibson assembly.
+   *
+   * `pieces` are what gibsonPiece() returns, in the order they are to sit on
+   * the finished plasmid; the first is treated as the vector. A piece given
+   * as a plain { name, seq } is taken to be PCR'd whole, which is what the
+   * old screen did.
+   */
   function designGibson(frags, opts) {
     opts = opts || {};
-    var overlap = Math.max(15, Math.min(60, opts.overlap || 25));
+    var mode = opts.overlapMode === 'tm' ? 'tm' : 'length';
+    var o = {
+      mode: mode,
+      overlap: Math.max(GIB_MIN_OVERLAP, Math.min(GIB_MAX_OVERLAP, opts.overlap || 25)),
+      overlapTm: opts.overlapTm || 48,
+      /* The floor the Tm search starts from. The guide asks for twenty or
+         more bases of homology, so an overlap that reaches its melting
+         target at seventeen is still made twenty long. */
+      min: Math.max(12, Math.min(GIB_MAX_OVERLAP, opts.minOverlap || 20)),
+      max: Math.max(GIB_MIN_OVERLAP, Math.min(GIB_MAX_OVERLAP, opts.maxOverlap || 40))
+    };
     var target = opts.annealTm || 60, minA = opts.minAnneal || 18, maxA = opts.maxAnneal || 35;
-    var parts = (frags || []).map(function (f) { return { name: f.name || 'fragment', seq: clean(f.seq || ''), features: f.features || [] }; })
-      .filter(function (f) { return f.seq.length; });
+
+    var parts = (frags || []).map(function (f) {
+      var seq = clean(f.seq || '');
+      return { name: f.name || 'fragment', srcName: f.srcName, seq: seq, features: f.features || [],
+        method: f.method || 'pcr', primers: f.primers === undefined ? true : !!f.primers,
+        template: f.template, left: f.left || { kind: 'pcr' }, right: f.right || { kind: 'pcr' },
+        wraps: f.wraps, from: f.from, to: f.to };
+    }).filter(function (f) { return f.seq.length; });
+
     if (parts.length < 2) return { error: 'Gibson assembly needs a vector and at least one insert.' };
     if (parts.length > 8) return { error: 'More than seven inserts at once is beyond what Gibson reliably gives.' };
-    var tooShort = parts.filter(function (f) { return f.seq.length < overlap + minA; });
-    if (tooShort.length) return { error: 'Piece “' + tooShort[0].name + '” is too short for a ' + overlap + ' base overlap.' };
 
-    // The shortest 5' stretch whose melting temperature reaches the target.
-    function anneal(seq, fromEnd) {
-      var best = seq.length >= maxA ? maxA : seq.length;
-      for (var n = minA; n <= Math.min(maxA, seq.length); n++) {
-        var sub = fromEnd ? seq.slice(seq.length - n) : seq.slice(0, n);
-        if (tm(sub) >= target) { best = n; break; }
-      }
-      return best;
+    /* A piece has to be long enough to hand its neighbour an overlap and,
+       if it is being amplified, to have somewhere left for the primers to
+       sit. Twenty-five bases of overlap off a 30 bp fragment is not a
+       design, it is two primers with nothing between them. */
+    var need = mode === 'tm' ? o.min : o.overlap;
+    var tooShort = parts.filter(function (f) { return f.seq.length < need + (f.primers ? minA : 0); });
+    if (tooShort.length) {
+      return { error: 'Piece “' + tooShort[0].name + '” is too short for a ' + need +
+        ' base overlap' + (tooShort[0].primers ? ' with room left to prime' : '') + '.' };
     }
+
+    var n = parts.length, i;
+    /* Each junction is the join from the piece before to this one. The
+       homology rides on whichever side can carry a primer; if neither can,
+       the design cannot be made and saying so now is cheaper than a gel. */
+    var junc = [];
+    for (i = 0; i < n; i++) {
+      var prev = parts[(i - 1 + n) % n], here = parts[i];
+      var restore = (prev.right && prev.right.restore ? prev.right.missing || '' : '') +
+                    (here.left && here.left.restore ? here.left.missing || '' : '');
+      var carrier;
+      if (here.primers) carrier = { piece: i, dir: 'forward' };
+      else if (prev.primers) carrier = { piece: (i - 1 + n) % n, dir: 'reverse' };
+      else {
+        return { error: 'Nothing can carry the homology between “' + prev.name + '” and “' + here.name +
+          '”: neither piece is made by PCR. Make one of them by PCR, or add the overlap to a synthetic fragment.' };
+      }
+      var up = prev.seq, down = here.seq;
+      var fwd = carrier.dir === 'forward';
+      var pick = function (k) { return fwd ? up.slice(up.length - k) : down.slice(0, k); };
+      var cap = Math.min(o.max, up.length, down.length);
+      var ovl = gibOverlapLen(pick, cap, o);
+      if (ovl < 12) {
+        return { error: 'Piece “' + (up.length < down.length ? prev.name : here.name) +
+          '” is too short to share ' + o.min + ' bases with its neighbour.' };
+      }
+      var shared = pick(ovl);
+      junc.push({ from: prev.name, to: here.name, at: i, carrier: carrier, restore: restore,
+        restoredBy: restore ? ((prev.right && prev.right.restore ? prev.right.enzyme : '') ||
+          (here.left && here.left.restore ? here.left.enzyme : '')) : '',
+        len: ovl, seq: shared, tm: tm(shared) });
+    }
+
+    // The primers. A piece carries at most one tail at each end.
     var primers = [];
-    parts.forEach(function (f, i) {
-      var prev = parts[(i - 1 + parts.length) % parts.length];
-      var fLen = anneal(f.seq, false), rLen = anneal(f.seq, true);
-      var tail = prev.seq.slice(prev.seq.length - overlap);
-      var fwdAnneal = f.seq.slice(0, fLen);
-      var revAnneal = revcomp(f.seq.slice(f.seq.length - rLen));
-      primers.push({ fragment: f.name, dir: 'forward', tail: tail, anneal: fwdAnneal,
-        seq: tail + fwdAnneal, tmAnneal: tm(fwdAnneal), tmOverlap: tm(tail), gc: gc(tail + fwdAnneal),
-        name: f.name + ' F' });
-      primers.push({ fragment: f.name, dir: 'reverse', tail: '', anneal: revAnneal,
-        seq: revAnneal, tmAnneal: tm(revAnneal), tmOverlap: 0, gc: gc(revAnneal),
-        name: f.name + ' R' });
+    parts.forEach(function (f, idx) {
+      if (!f.primers) return;
+      var jIn = junc[idx];                                  // the join coming into this piece
+      var jOut = junc[(idx + 1) % n];                       // the join leaving it
+      var fTail = '', rTail = '';
+      if (jIn.carrier.piece === idx && jIn.carrier.dir === 'forward') fTail = jIn.seq + jIn.restore;
+      if (jOut.carrier.piece === idx && jOut.carrier.dir === 'reverse') rTail = revcomp(jOut.restore + jOut.seq);
+      var fLen = gibAnneal(f.seq, false, target, minA, maxA);
+      var rLen = gibAnneal(f.seq, true, target, minA, maxA);
+      var fAnneal = f.seq.slice(0, fLen);
+      var rAnneal = revcomp(f.seq.slice(f.seq.length - rLen));
+      primers.push({ fragment: f.name, piece: idx, dir: 'forward', tail: fTail, anneal: fAnneal,
+        seq: fTail + fAnneal, tmAnneal: tm(fAnneal), tmOverlap: fTail ? tm(fTail) : 0,
+        gc: gc(fTail + fAnneal), template: f.template, name: (f.srcName || f.name) + ' Gib-F' });
+      primers.push({ fragment: f.name, piece: idx, dir: 'reverse', tail: rTail, anneal: rAnneal,
+        seq: rTail + rAnneal, tmAnneal: tm(rAnneal), tmOverlap: rTail ? tm(rTail) : 0,
+        gc: gc(rTail + rAnneal), template: f.template, name: (f.srcName || f.name) + ' Gib-R' });
     });
-    // The assembled circle, with every feature carried across.
+
+    /* The assembled circle. Anything a primer adds back at a junction goes in
+       ahead of the piece that follows it, in the order the two halves of a
+       site sit on the plasmid. */
     var seq = '', features = [], at = 0, junctions = [];
-    parts.forEach(function (f, i) {
+    parts.forEach(function (f, idx) {
+      var j = junc[idx];
+      if (j.restore) {
+        features.push({ name: j.restoredBy + ' half-site, put back', type: 'misc_feature',
+          start: at, end: at + j.restore.length, strand: 1,
+          note: 'Added by the primer tail so the ' + j.restoredBy + ' site survives the join' });
+        seq += j.restore;
+        at += j.restore.length;
+      }
+      j.position = at;
+      junctions.push(j);
       (f.features || []).forEach(function (g) {
         features.push({ name: g.name, type: g.type, start: at + g.start, end: at + g.end,
           strand: g.strand, color: g.color, note: g.note });
       });
-      if (i) junctions.push({ at: at, between: parts[i - 1].name + ' → ' + f.name, overlap: overlap });
       seq += f.seq;
       at += f.seq.length;
     });
-    junctions.push({ at: 0, between: parts[parts.length - 1].name + ' → ' + parts[0].name, overlap: overlap });
-    return { primers: primers, product: { seq: seq, features: features, topology: 'circular' },
-      junctions: junctions, overlap: overlap, pieces: parts.length };
+
+    /* What can go wrong, in the order it bites. Everything here is a warning
+       rather than an error: the design still runs, but these are the things
+       that turn into white colonies a week later. */
+    var warnings = [];
+    junctions.forEach(function (j) {
+      if (j.tm < 48) {
+        warnings.push('The ' + j.len + ' base overlap at ' + j.from + ' → ' + j.to + ' melts at ' +
+          j.tm.toFixed(0) + ' °C, below the 50 °C the reaction runs at. Lengthen it.');
+      }
+      if (j.len < 15) warnings.push('The overlap at ' + j.from + ' → ' + j.to + ' is only ' + j.len + ' bases; 15 is the usual floor.');
+      if (longestRun(j.seq) >= 6) warnings.push('The overlap at ' + j.from + ' → ' + j.to + ' runs ' + longestRun(j.seq) + ' identical bases together.');
+      // The same stretch twice in one tube means two ways to close the circle.
+      var hay = seq + seq.slice(0, Math.min(seq.length, 80));
+      var hits = 0, from = 0, k;
+      while ((k = hay.indexOf(j.seq, from)) >= 0 && k < seq.length) { hits++; from = k + 1; }
+      if (hay.indexOf(revcomp(j.seq)) >= 0) hits++;
+      if (hits > 1) {
+        warnings.push('The overlap at ' + j.from + ' → ' + j.to + ' appears more than once in the assembly, so the pieces have two ways to join. Shift the junction.');
+      }
+    });
+    junctions.forEach(function (j, a) {
+      junctions.forEach(function (k, b) {
+        if (b <= a) return;
+        var shorter = j.seq.length < k.seq.length ? j.seq : k.seq;
+        var longer = j.seq.length < k.seq.length ? k.seq : j.seq;
+        if (longer.indexOf(shorter.slice(0, Math.max(12, shorter.length - 4))) >= 0) {
+          warnings.push('The overlaps at ' + j.from + ' → ' + j.to + ' and ' + k.from + ' → ' + k.to + ' are nearly the same sequence.');
+        }
+      });
+    });
+    primers.forEach(function (pr) {
+      if (pr.tmAnneal < 55 || pr.tmAnneal > 70) {
+        warnings.push(pr.name + ' anneals at ' + pr.tmAnneal.toFixed(0) + ' °C, outside the usual 55–70 °C.');
+      }
+      /* Judged on the annealing part alone. The tail's composition is
+         decided by whatever the neighbouring piece happens to end in, so
+         counting it tells you nothing you can act on; the annealing part is
+         the bit you can move. */
+      var aGc = gc(pr.anneal);
+      if (aGc < 35 || aGc > 70) {
+        warnings.push(pr.name + ' anneals over ' + (aGc < 35 ? 'an AT-rich' : 'a GC-rich') + ' stretch (' +
+          aGc.toFixed(0) + '% GC). Shifting where the piece starts would give a better primer.');
+      }
+      if (selfPairs(pr.seq) >= 7) warnings.push(pr.name + ' folds back on itself over ' + selfPairs(pr.seq) + ' bases; the long tails are prone to this.');
+      if (pr.template) {
+        var binds = bindPrimers(pr.template, pr.seq, { minAnneal: 14 })
+          .filter(function (b) { return b.match3 >= 14; });
+        if (binds.length > 1) {
+          warnings.push(pr.name + ' has ' + binds.length + ' places it could prime on ' +
+            (pr.template.name || 'its template') + '; expect side products.');
+        }
+      }
+    });
+    parts.forEach(function (f) {
+      if (f.seq.length < 200 && f.method !== 'asis') {
+        warnings.push('“' + f.name + '” is only ' + f.seq.length + ' bp. Classic Gibson is poor with short pieces — use HiFi, or order it as a gBlock.');
+      }
+    });
+    if (parts.length >= 4) warnings.push('Four or more pieces: incubate an hour rather than fifteen minutes, and keep the overlaps at the long end.');
+
+    /* Bench notes rather than faults in the design: the two sources of
+       background that account for most wrong colonies, said once each
+       instead of once per piece. */
+    var bench = [];
+    var cut = parts.filter(function (f) { return f.method === 'digest'; });
+    if (cut.length) {
+      bench.push('Gel-purify the cut ' + cut.map(function (f) { return f.srcName || f.name; }).join(' and ') +
+        ' — uncut plasmid carried into the reaction is the usual cause of background colonies.');
+    }
+    var amplified = parts.filter(function (f) { return f.method === 'pcr' && f.template && f.template.topology === 'circular'; });
+    if (amplified.length) {
+      bench.push('Treat the ' + amplified.map(function (f) { return f.srcName || f.name; }).join(' and ') +
+        ' PCR' + (amplified.length > 1 ? 's' : '') + ' with DpnI and clean up, or the plasmid template transforms straight through.');
+    }
+    bench.push('Run the reaction at 50 °C for ' + gibsonAmounts(parts, opts).minutes + ' minutes, then transform 2 µL.');
+
+    return {
+      primers: primers,
+      product: { seq: seq, features: features, topology: 'circular' },
+      junctions: junctions, pieces: parts.length, parts: parts, warnings: warnings, bench: bench,
+      overlapMode: mode,
+      overlap: junctions.length ? Math.round(junctions.reduce(function (s, j) { return s + j.len; }, 0) / junctions.length) : o.overlap,
+      amounts: gibsonAmounts(parts, opts)
+    };
   }
 
   /* ---------- Golden Gate ----------
@@ -2238,7 +2621,9 @@
     diffEdit: diffEdit, applyEdit: applyEdit,
     frameString: frameString, orfs: orfs, PAM_TYPES: PAM_TYPES, findGuides: findGuides, designPegRNA: designPegRNA,
     BUILTIN_FEATURES: BUILTIN_FEATURES, labLibrary: labLibrary, annotate: annotate,
-    bindPrimers: bindPrimers, pcrProduct: pcrProduct, pcrMapSvg: pcrMapSvg, designGibson: designGibson,
+    bindPrimers: bindPrimers, pcrProduct: pcrProduct, pcrMapSvg: pcrMapSvg,
+    designGibson: designGibson, gibsonPiece: gibsonPiece, gibsonCut: gibsonCut, gibsonAmounts: gibsonAmounts,
+    GIB_MIN_OVERLAP: GIB_MIN_OVERLAP, GIB_MAX_OVERLAP: GIB_MAX_OVERLAP,
     digest: digest, ligate: ligate, flipFragment: flipFragment, endsMatch: endsMatch, cutEnd: cutEnd,
     describeEnd: describeEnd, enzymeSummary: enzymeSummary, sliceCirc: sliceCirc,
     ENZYMES: ENZYMES, findSites: findSites, siteCounts: siteCounts, filterSites: filterSites, nonCutters: nonCutters, siteRegex: siteRegex,
