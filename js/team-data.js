@@ -16,6 +16,8 @@
    linkedin:   paste the LinkedIn address, e.g.
                "linkedin.com/in/rina-ghadban-00121b266"
                Leave it as ""  and no LinkedIn icon appears.
+   email:      OPTIONAL. For someone without LinkedIn yet, e.g.
+               "name@e.braude.ac.il"  — shows an envelope icon instead.
    note:       OPTIONAL single short line under the name.
    bio:        OPTIONAL paragraphs (PI only). An empty list [] shows none.
 
@@ -62,6 +64,26 @@ window.ELIAS_TEAM = {
       photoHover: "Rina-Ghadban-art.jpg",
       linkedin: "linkedin.com/in/rina-ghadban-00121b266",
       note: ""
+    },
+
+    {
+      name: "Mostfa Marie",
+      role: "MSc Student",
+      photo: "Mostfa-Marie.jpg",
+      photoHover: "Mostfa-Marie-art.jpg",
+      linkedin: "",
+      email: "mostfa.22.marie@gmail.com",
+      note: "Non-thesis track"
+    },
+
+    {
+      name: "Maram Kablan",
+      role: "MSc Student",
+      photo: "Maram-Kablan.jpg",
+      photoHover: "Maram-Kablan-art.jpg",
+      linkedin: "",
+      email: "Maram.Kablan@e.braude.ac.il",
+      note: "Non-thesis track"
     }
 
   ]

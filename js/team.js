@@ -41,6 +41,17 @@
       ' aria-label="' + esc(name) + ' on LinkedIn" title="' + esc(name) + ' on LinkedIn">' + LI_ICON + '</a>';
   }
 
+  var MAIL_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">' +
+    '<path d="M3 5h18a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zm1 2.3V17h16V7.3l-8 5.6zM5.4 7l6.6 4.6L18.6 7z"/></svg>';
+
+  // Only a plain address becomes a mailto: link; anything else shows nothing.
+  function emailLink(addr, name, cls) {
+    var a = String(addr || '').trim();
+    if (!/^[^\s@<>"]+@[^\s@<>"]+\.[a-z]{2,}$/i.test(a)) return '';
+    return '<a class="' + cls + '" href="mailto:' + esc(a) + '"' +
+      ' aria-label="Email ' + esc(name) + '" title="' + esc(a) + '">' + MAIL_ICON + '</a>';
+  }
+
   /* Avatar. With a second image supplied it becomes a hover swap: the real
      photo sits underneath, the alternate fades in over it on hover/focus.
      Any missing file degrades to the initials circle. */
@@ -94,7 +105,8 @@
           '<h4>' + esc(m.name) + '</h4>' +
           (m.role ? '<div class="member-role">' + esc(m.role) + '</div>' : '') +
           (m.note ? '<p>' + esc(m.note) + '</p>' : '') +
-          linkedInLink(m.linkedin, m.name, 'li-link li-card') +
+          (linkedInLink(m.linkedin, m.name, 'li-link li-card') ||
+           emailLink(m.email, m.name, 'li-link li-card mail-link')) +
           '</div>';
       }).join('');
     }
