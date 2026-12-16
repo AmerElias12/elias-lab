@@ -3031,13 +3031,31 @@ async function deleteInvItem(tab, id) {
 var BOX_CATS = ['plasmids', 'stocks', 'cells', 'enzymes', 'kits'];
 var BOX_TYPE_NAMES = {
   plasmids: 'Plasmid boxes', stocks: 'Glycerol stock boxes', cells: 'Tissue culture boxes',
-  enzymes: 'Restriction enzyme boxes', kits: 'Kit and reagent boxes'
+  enzymes: 'Restriction enzyme boxes', kits: 'Kit and reagent boxes', general: 'General boxes'
 };
+/* A General box takes any tube: a miniprep, a primer, a PCR fragment, a
+   DNA block. Most of those have no Box and Position of their own (primers
+   live in the Primer Generator, PCR fragments nowhere at all), so a General
+   box keeps its tubes on its own set-up as `tubes`, each { id, kind, name,
+   position, conc, date, owner, notes }, and they are added and edited from
+   the box map. */
+var BOX_GENERAL = 'general';
+var GENERAL_KINDS = ['Plasmid', 'Primer', 'PCR fragment', 'DNA block', 'Genomic DNA', 'RNA / cDNA', 'Other'];
+var GENERAL_COLS = [
+  { f: 'kind', label: 'Type' }, { f: 'name', label: 'Name' }, { f: 'conc', label: 'Conc.' },
+  { f: 'date', label: 'Date' }, { f: 'owner', label: 'Owner' }, { f: 'notes', label: 'Notes' }
+];
+// The class a tube is drawn with, so a primer and a plasmid look different.
+function generalKindClass(kind) {
+  var i = GENERAL_KINDS.indexOf(kind);
+  return 'gk' + (i < 0 ? GENERAL_KINDS.length - 1 : i);
+}
+function vialClass(v) { return v.cat === BOX_GENERAL ? BOX_GENERAL + ' ' + generalKindClass(v.item.kind) : v.cat; }
 /* Where the box itself is, in each type's own words: the one field above the
    box that says which freezer, tank or shelf to walk to. A box takes it from
    its vials when its own is blank, and lends it back when a vial is added
    from the map. */
-var BOX_WHERE = { plasmids: 'freezer', stocks: 'freezer', cells: 'tank', enzymes: 'storage', kits: 'storage' };
+var BOX_WHERE = { plasmids: 'freezer', stocks: 'freezer', cells: 'tank', enzymes: 'storage', kits: 'storage', general: 'freezer' };
 var BOX_LAYOUTS = { '9x9': { rows: 9, cols: 9 }, '10x10': { rows: 10, cols: 10 }, '5x5': { rows: 5, cols: 5 } };
 var BOX_DEFAULT_LAYOUT = '9x9';
 var boxView = null;      // key of the open box, or null for the list of boxes
@@ -3053,9 +3071,11 @@ var boxSelected = null;  // 'r,c' of the selected cell in the open box
    with nothing said about it — it had simply disappeared. Nothing reaches
    the page except through a group, so the list is grouped by the types the
    boxes actually claim, and anything left over is shown rather than dropped. */
-function boxCanHold(cat) { return BOX_CATS.indexOf(cat) >= 0; }
-function boxCatOne(cat) { return (INV_LABELS[cat] && INV_LABELS[cat].one) || String(cat); }
-function boxCatMany(cat) { return (INV_LABELS[cat] && INV_LABELS[cat].many) || String(cat); }
+function boxCanHold(cat) { return cat === BOX_GENERAL || BOX_CATS.indexOf(cat) >= 0; }
+function boxCatOne(cat) { return cat === BOX_GENERAL ? 'General' : (INV_LABELS[cat] && INV_LABELS[cat].one) || String(cat); }
+function boxCatMany(cat) { return cat === BOX_GENERAL ? 'general' : (INV_LABELS[cat] && INV_LABELS[cat].many) || String(cat); }
+// What a box's tubes are called, one or many.
+function vialNoun(v) { return v.cat === BOX_GENERAL ? (v.item.kind || 'Tube') : INV_LABELS[v.cat].one; }
 // A box has to be nameable to be opened, renamed or deleted.
 function boxLabel(b) { return b.name || 'Box with no name'; }
 // What can be placed in a box, in a sentence, so adding a type updates every
@@ -3075,7 +3095,7 @@ function boxGroupCats(shown) {
     if (!b.cat || boxCanHold(b.cat) || seen[b.cat]) return;
     seen[b.cat] = true; extra.push(b.cat);
   });
-  return BOX_CATS.concat(extra.sort(), [null]);
+  return BOX_CATS.concat([BOX_GENERAL], extra.sort(), [null]);
 }
 
 function boxKey(cat, name) { return (cat || 'any') + ':' + bulkKey(name); }
@@ -3083,7 +3103,7 @@ function boxDims(def) { return BOX_LAYOUTS[def && def.layout] || BOX_LAYOUTS[BOX
 function boxTypeOne(cat) { return cat ? boxCatOne(cat).toLowerCase() : 'any'; }
 function vialLabel(cat, it) {
   if (cat === 'stocks') return it.serial || it.description || 'Stock';
-  return it.name || INV_LABELS[cat].one;
+  return it.name || (cat === BOX_GENERAL ? it.kind || 'Tube' : INV_LABELS[cat].one);
 }
 /* The squares a position refers to.
 
@@ -3162,7 +3182,12 @@ function boxIndex() {
   // A name is what vials match on, so a set-up without one holds nothing —
   // but it is still shown, because a row nobody can see is a row nobody can
   // delete either.
-  defs.forEach(function (d) { if (d.cat) get(d.cat, d.name || '').def = d; });
+  defs.forEach(function (d) {
+    if (!d.cat) return;
+    var b = get(d.cat, d.name || '');
+    b.def = d;
+    if (d.cat === BOX_GENERAL) (d.tubes || []).forEach(function (t) { b.vials.push({ cat: BOX_GENERAL, item: t }); });
+  });
   BOX_CATS.forEach(function (cat) {
     (inv[cat] || []).forEach(function (it) { if (String(it.box || '').trim()) get(cat, it.box).vials.push({ cat: cat, item: it }); });
   });
@@ -3255,6 +3280,7 @@ function boxCardHtml(b) {
   var total = b.dims.rows * b.dims.cols, n = b.vials.length;
   var content = !b.cat ? '<span class="ln-vchip">empty · type not set</span>'
     : !boxCanHold(b.cat) ? '<span class="ln-vchip odd">' + esc(boxCatMany(b.cat)) + ' are not kept in boxes</span>'
+    : b.cat === BOX_GENERAL ? generalChips(b)
     : '<span class="ln-vchip ' + b.cat + '">' + n + ' ' + (n === 1 ? INV_LABELS[b.cat].one.toLowerCase() : INV_LABELS[b.cat].many) + '</span>';
   return '<button type="button" class="ln-box-card" data-key="' + esc(b.key) + '" onclick="openBox(this.dataset.key)">' +
     '<div class="ln-box-card-name">' + esc(boxLabel(b)) + '</div>' +
@@ -3262,6 +3288,16 @@ function boxCardHtml(b) {
     '<div class="ln-box-fill"><span style="width:' + Math.round(b.placed / total * 100) + '%"></span></div>' +
     '<div class="ln-box-card-count">' + b.placed + ' / ' + total + ' positions used' + (b.unplaced.length ? ' · <span class="warn">' + b.unplaced.length + ' without a position</span>' : '') + '</div>' +
     '<div class="ln-vchips">' + content + '</div></button>';
+}
+
+// A General box says what is in it, kind by kind: "3 primers, 1 plasmid".
+function generalChips(b) {
+  if (!b.vials.length) return '<span class="ln-vchip general">empty · any tube</span>';
+  var counts = {};
+  b.vials.forEach(function (v) { var k = v.item.kind || 'Other'; counts[k] = (counts[k] || 0) + 1; });
+  return Object.keys(counts).map(function (k) {
+    return '<span class="ln-vchip general ' + generalKindClass(k) + '">' + counts[k] + ' ' + esc(/^[A-Z][a-z]/.test(k) ? k.charAt(0).toLowerCase() + k.slice(1) : k) + (counts[k] === 1 || /s$/.test(k) ? '' : 's') + '</span>';
+  }).join('');
 }
 
 function boxDetailHtml(b) {
@@ -3293,17 +3329,20 @@ function boxDetailHtml(b) {
       var sel = boxSelected === key ? ' selected' : '';
       if (!vs) { rowsHtml += '<button type="button" class="ln-bm-cell empty' + sel + '" title="' + pos + ' — empty" onclick="selectBoxCell(\'' + key + '\')"></button>'; continue; }
       var v = vs[0], label = vialLabel(v.cat, v.item);
-      rowsHtml += '<button type="button" class="ln-bm-cell ' + v.cat + (vs.length > 1 ? ' clash' : '') + sel + '" title="' + pos + ' — ' + esc(vs.map(function (x) { return vialLabel(x.cat, x.item); }).join(' / ')) + '" onclick="selectBoxCell(\'' + key + '\')">' +
+      rowsHtml += '<button type="button" class="ln-bm-cell ' + vialClass(v) + (vs.length > 1 ? ' clash' : '') + sel + '" title="' + pos + ' — ' + esc(vs.map(function (x) { return vialLabel(x.cat, x.item); }).join(' / ')) + '" onclick="selectBoxCell(\'' + key + '\')">' +
         '<span class="ln-bm-label">' + esc(label) + '</span>' + (vs.length > 1 ? '<span class="ln-bm-badge">' + vs.length + '</span>' : '') + '</button>';
     }
   }
-  var legend = '<div class="ln-bm-legend">' + (b.cat && boxCanHold(b.cat) ? '<span><i class="ln-bm-swatch ' + b.cat + '"></i>' + INV_LABELS[b.cat].one + '</span>' : '') +
+  var kindsHere = b.cat === BOX_GENERAL ? GENERAL_KINDS.filter(function (k) { return b.vials.some(function (v) { return (v.item.kind || 'Other') === k; }); }) : [];
+  var legend = '<div class="ln-bm-legend">' + (b.cat === BOX_GENERAL ? kindsHere.map(function (k) {
+      return '<span><i class="ln-bm-swatch general ' + generalKindClass(k) + '"></i>' + esc(k) + '</span>'; }).join('')
+    : b.cat && boxCanHold(b.cat) ? '<span><i class="ln-bm-swatch ' + b.cat + '"></i>' + INV_LABELS[b.cat].one + '</span>' : '') +
     '<span><i class="ln-bm-swatch clash"></i>Two vials in one position</span></div>';
   var unplaced = b.unplaced.length ? '<div class="ln-bm-unplaced"><strong>' + b.unplaced.length + ' in this box without a usable position</strong>' +
     '<div class="ln-bm-unplaced-how">A position is a square — <strong>A3</strong> or <strong>12</strong> — a block of them for something aliquoted — ' +
       '<strong>A2-A3</strong>, <strong>A1-C3</strong>, <strong>1-12</strong> — or a list: <strong>A1, B4</strong>.</div>' +
     b.unplaced.map(function (v) {
-      return '<button type="button" class="ln-bm-uitem ' + v.cat + '" onclick="editVial(\'' + v.cat + '\',\'' + v.item.id + '\')">' + esc(vialLabel(v.cat, v.item)) +
+      return '<button type="button" class="ln-bm-uitem ' + vialClass(v) + '" ' + vialEditAttrs(b, v) + '>' + esc(vialLabel(v.cat, v.item)) +
         ' <span>' + (v.item.position ? 'position “' + esc(v.item.position) + '” does not fit' : 'no position') + '</span></button>';
     }).join('') + '</div>' : '';
   return head + '<div class="ln-bm-wrap"><div class="ln-bm" style="grid-template-columns:22px repeat(' + d.cols + ',minmax(26px,1fr));">' + rowsHtml + '</div>' +
@@ -3394,6 +3433,7 @@ function boxContentRows(b) {
   return rows;
 }
 function boxContentCols(b) {
+  if (b.cat === BOX_GENERAL) return GENERAL_COLS;
   var cat = b.cat || (b.vials[0] && b.vials[0].cat);
   var cfg = cat && INV_CONFIG[cat];
   if (!cfg) return [];
@@ -3432,6 +3472,8 @@ function boxCellPanel(b) {
     // Offering "+ Restriction Enzyme" here would open a form with nowhere to
     // record the position, so a box that cannot hold anything says so.
     var can = b.cat ? (boxCanHold(b.cat) ? [b.cat] : []) : BOX_CATS;
+    if (b.cat === BOX_GENERAL) return '<div class="ln-bm-panel"><div class="ln-bm-panel-pos">' + pos + ' · empty</div>' +
+      '<div class="ln-bm-panel-add">Add here:<button type="button" class="ln-icon-btn" data-key="' + esc(b.key) + '" onclick="openTubeModal(this.dataset.key,null,\'' + pos + '\')">+ Tube</button></div></div>';
     return '<div class="ln-bm-panel"><div class="ln-bm-panel-pos">' + pos + ' · empty</div>' +
       (can.length ? '<div class="ln-bm-panel-add">Add here:' +
         can.map(function (c) { return '<button type="button" class="ln-icon-btn" data-key="' + esc(b.key) + '" onclick="addVialAt(\'' + c + '\',this.dataset.key,\'' + pos + '\')">+ ' + INV_LABELS[c].one + '</button>'; }).join('') + '</div>'
@@ -3440,7 +3482,9 @@ function boxCellPanel(b) {
   }
   return '<div class="ln-bm-panel"><div class="ln-bm-panel-pos">' + pos + (vs.length > 1 ? ' · <span class="warn">' + vs.length + ' vials share this position</span>' : '') + '</div>' +
     vs.map(function (v) {
-      var cfg = INV_CONFIG[v.cat];
+      var cfg = v.cat === BOX_GENERAL
+        ? { fields: GENERAL_COLS.map(function (c) { return c.f; }), cols: GENERAL_COLS.map(function (c) { return c.label; }) }
+        : INV_CONFIG[v.cat];
       // Where else this same record sits, so one of twelve aliquots does not
       // read as the whole of it.
       var spread = parsePositions(v.item.position, b.dims);
@@ -3456,12 +3500,79 @@ function boxCellPanel(b) {
         if (f === 'mapLink' && /^https?:\/\//i.test(val)) return '<div><span>' + cfg.cols[i] + '</span><a href="' + esc(val) + '" target="_blank" rel="noopener" class="ln-map-link">Map ↗</a></div>';
         return '<div><span>' + cfg.cols[i] + '</span>' + esc(val) + '</div>';
       }).join('');
-      return '<div class="ln-bm-vial"><span class="ln-vchip ' + v.cat + '">' + INV_LABELS[v.cat].one + '</span>' +
+      return '<div class="ln-bm-vial"><span class="ln-vchip ' + vialClass(v) + '">' + esc(vialNoun(v)) + '</span>' +
         '<div class="ln-bm-vial-name">' + esc(vialLabel(v.cat, v.item)) + '</div><div class="ln-bm-fields">' + rows + '</div>' +
-        '<button type="button" class="ln-icon-btn" onclick="editVial(\'' + v.cat + '\',\'' + v.item.id + '\')">✎ Edit</button></div>';
+        '<button type="button" class="ln-icon-btn" ' + vialEditAttrs(b, v) + '>✎ Edit</button></div>';
     }).join('') + '</div>';
 }
 function editVial(cat, id) { currentInvTab = cat; openInventoryModal(id); }
+// The onclick that edits a vial: its inventory form, or for a General box's
+// tube, the tube form, which saves into the box.
+function vialEditAttrs(b, v) {
+  if (v.cat === BOX_GENERAL) return 'data-key="' + esc(b.key) + '" onclick="openTubeModal(this.dataset.key,\'' + esc(v.item.id) + '\')"';
+  return 'onclick="editVial(\'' + v.cat + '\',\'' + v.item.id + '\')"';
+}
+
+/* A tube in a General box: what it is, where it sits, and the few things
+   worth knowing about it. Saved into the box's own set-up. */
+var editingTube = null;
+function openTubeModal(key, id, pos) {
+  var b = findBox(key);
+  if (!b || !b.def) return;
+  var t = id ? (b.def.tubes || []).filter(function (x) { return x.id === id; })[0] : null;
+  editingTube = { key: key, id: t ? t.id : null };
+  t = t || { position: pos || '', owner: currentUser() ? currentUser().name : '', date: new Date().toISOString().slice(0, 10) };
+  var kind = t.kind || 'Plasmid';
+  function field(idName, label, val, ph, type) {
+    return '<div class="ln-form-row"><label>' + label + '</label><input id="m-t' + idName + '"' + (type ? ' type="' + type + '"' : '') +
+      ' value="' + esc(val || '') + '"' + (ph ? ' placeholder="' + esc(ph) + '"' : '') + '></div>';
+  }
+  document.getElementById('ln-modal-content').innerHTML = '<button class="ln-close-btn" onclick="closeModal()">×</button>' +
+    '<h3>' + (id ? 'Edit Tube' : 'Add Tube') + ' · ' + esc(boxLabel(b)) + '</h3>' +
+    '<div class="ln-form-grid"><div class="ln-form-row"><label>Type</label><select id="m-tkind">' +
+      GENERAL_KINDS.map(function (k) { return '<option' + (k === kind ? ' selected' : '') + '>' + esc(k) + '</option>'; }).join('') +
+    '</select></div>' + field('name', 'Name', t.name, 'e.g. pUC19-HK022, or M13F') + '</div>' +
+    '<div class="ln-form-grid">' + field('position', 'Position', t.position, 'e.g. A3') + field('conc', 'Conc.', t.conc, 'e.g. 100 µM, or 50 ng/µL') + '</div>' +
+    POSITION_HINT +
+    '<div class="ln-form-grid">' + field('date', 'Date', t.date, '', 'date') + field('owner', 'Owner', t.owner) + '</div>' +
+    '<div class="ln-form-row"><label>Notes</label><textarea id="m-tnotes" placeholder="e.g. Gel-purified, 1.2 kb">' + esc(t.notes || '') + '</textarea></div>' +
+    '<div class="ln-modal-actions">' + (id ? '<button class="ln-modal-cancel" style="margin-right:auto;color:#8f2a2a;" onclick="deleteTube()">Remove tube</button>' : '') +
+    '<button class="ln-modal-cancel" onclick="closeModal()">Cancel</button><button class="ln-modal-save" onclick="saveTube()">Save tube</button></div>';
+  document.getElementById('ln-modal-bg').classList.add('open');
+}
+async function saveTubes(b, tubes) {
+  try { await DB.upsertInventory('boxes', Object.assign({}, b.def, { tubes: tubes })); }
+  catch (e) { alert('Could not save the tube: ' + e.message); return false; }
+  closeModal();
+  renderBoxes();
+  return true;
+}
+async function saveTube() {
+  var b = editingTube && findBox(editingTube.key);
+  if (!b || !b.def) return;
+  var t = { id: editingTube.id || ('t' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6)),
+    kind: g('m-tkind'), name: g('m-tname'), position: g('m-tposition'), conc: g('m-tconc'),
+    date: g('m-tdate'), owner: g('m-towner'), notes: g('m-tnotes') };
+  if (!t.name) { alert('Please give the tube a name.'); return; }
+  if (t.position && !parsePositions(t.position, b.dims).length) {
+    alert('Position “' + t.position + '” is not a square in this ' + b.dims.rows + ' × ' + b.dims.cols + ' box.'); return;
+  }
+  // One tube per square, as for every other box.
+  var mine = {};
+  parsePositions(t.position, b.dims).forEach(function (c) { mine[c.r + ',' + c.c] = true; });
+  var there = b.vials.filter(function (v) {
+    return v.item.id !== t.id && parsePositions(v.item.position, b.dims).some(function (c) { return mine[c.r + ',' + c.c]; });
+  })[0];
+  if (there) { alert('Position ' + t.position + ' already holds ' + vialLabel(there.cat, there.item) + '.\n\nUse a free position, or edit that tube.'); return; }
+  var tubes = (b.def.tubes || []).filter(function (x) { return x.id !== t.id; }).concat([t]);
+  await saveTubes(b, tubes);
+}
+async function deleteTube() {
+  var b = editingTube && findBox(editingTube.key);
+  if (!b || !b.def || !editingTube.id) return;
+  if (!confirm('Remove this tube from the box?')) return;
+  await saveTubes(b, (b.def.tubes || []).filter(function (x) { return x.id !== editingTube.id; }));
+}
 
 /* Another vial from the same freeze: everything carried over except where it
    sits, which is the one thing that differs and the one thing to fill in. */
@@ -3499,7 +3610,8 @@ function openBoxModal(key) {
   // A box saved with a type that cannot sit in a map keeps that type in the
   // list, so the dialog shows what is actually stored and changing it is a
   // choice rather than something that happens on the next save.
-  var cats = BOX_CATS.indexOf(cat) >= 0 ? BOX_CATS : [cat].concat(BOX_CATS);
+  var boxCats = BOX_CATS.concat([BOX_GENERAL]);
+  var cats = boxCats.indexOf(cat) >= 0 ? boxCats : [cat].concat(boxCats);
   document.getElementById('ln-modal-content').innerHTML = '<button class="ln-close-btn" onclick="closeModal()">×</button><h3>' + (b && b.def ? 'Edit Box' : 'Set Up Box') + '</h3>' +
     '<div class="ln-form-grid"><div class="ln-form-row"><label>Box Name</label><input id="m-boxname" value="' + esc(b ? b.name : '') + '" placeholder="e.g. Box 1"></div>' +
     '<div class="ln-form-row"><label>Holds</label><select id="m-boxcat"' + (typeLocked ? ' disabled' : '') + '>' +
@@ -3507,7 +3619,8 @@ function openBoxModal(key) {
     '</select></div></div>' +
     '<div class="hint" style="margin:-.4rem 0 .9rem;font-size:12px;color:#7a877f;">' + (typeLocked ? 'The type is set by the vials already in this box. ' : '') +
       (boxCanHold(cat) ? '' : 'Only ' + esc(boxTypeList()) + ' have a Box and a Position, so this box cannot hold anything as it stands: pick one of those to use it, or delete it below. ') +
-      'Vials of this type are placed here when their Box field matches the name. Boxes of different types can share a name.</div>' +
+      'Vials of this type are placed here when their Box field matches the name. Boxes of different types can share a name. ' +
+      '<strong>General</strong> takes any tube — plasmids, primers, PCR fragments — added straight from the box map.</div>' +
     '<div class="ln-form-grid"><div class="ln-form-row"><label>Layout</label><select id="m-boxlayout">' +
       Object.keys(BOX_LAYOUTS).map(function (k) { var d = BOX_LAYOUTS[k]; return '<option value="' + k + '"' + (k === layout ? ' selected' : '') + '>' + d.rows + ' × ' + d.cols + ' (' + d.rows * d.cols + ' positions)</option>'; }).join('') +
     '</select></div><div class="ln-form-row"><label>Freezer / Tank</label><input id="m-boxfreezer" value="' + esc(def.freezer || (b ? b.where : '')) + '" placeholder="e.g. -80°C Freezer A, or LN2 Tank 1"></div></div>' +
@@ -3539,7 +3652,8 @@ async function saveBox() {
     if (lost.length && !confirm(lost.length + ' record(s) use positions outside a ' + def.layout.replace('x', '×') +
       ' grid and will lose them. Continue?')) return;
   }
-  var renamed = b && b.vials.length && key !== b.key;
+  // A General box's tubes are part of its set-up, so they move with it.
+  var renamed = b && b.vials.length && key !== b.key && cat !== BOX_GENERAL;
   if (renamed && !confirm('Move the ' + b.vials.length + ' vial(s) in “' + b.name + '” to the new name “' + name + '” as well?')) return;
   try {
     await DB.upsertInventory('boxes', def);
