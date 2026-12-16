@@ -62,7 +62,7 @@
   var ICONS = { plasmid: '⦿', cdna: '〜', gene: '⌁', block: '▬', primer: '→', enzyme: '✂',
     kit: '▧', stock: '❄', cell: '◌', box: '▦', protocol: '☰', experiment: '✎',
     talk: '▭', request: '⊞', grant: '✦', expense: '⊗', user: '●' };
-  var BOX_OF = { plasmids: 'Plasmid box', stocks: 'Glycerol stock box', cells: 'Tissue culture box' };
+  var BOX_OF = { plasmids: 'Plasmid box', stocks: 'Glycerol stock box', cells: 'Tissue culture box', general: 'General box' };
 
   function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {

@@ -312,6 +312,23 @@ button.ln-dash-row:focus-visible{outline:2px solid #10b07e;outline-offset:-2px;}
 .ln-bm-swatch.enzymes{background:#f8d9d8;border-color:#d98c88;}
 .ln-bm-swatch.kits{background:#fae6c9;border-color:#d9ab62;}
 .ln-bm-swatch.clash{background:#fff;border:2px solid #c13a3a;}
+/* General boxes: one colour per kind of tube (GENERAL_KINDS in notebook.js). */
+.ln-vchip.general{background:#efede6;color:#5c5a50;}
+.ln-bm-cell.general.gk0,.ln-bm-swatch.general.gk0{background:#d4e3fa;border-color:#7ea3dd;}
+.ln-vchip.general.gk0{background:#e3edfb;color:#1f4f99;}
+.ln-bm-cell.general.gk1,.ln-bm-swatch.general.gk1{background:#f8d9d8;border-color:#d98c88;}
+.ln-vchip.general.gk1{background:#fae7e7;color:#99332f;}
+.ln-bm-cell.general.gk2,.ln-bm-swatch.general.gk2{background:#cdeedd;border-color:#5fbf91;}
+.ln-vchip.general.gk2{background:#e3f5ec;color:#0c6b4e;}
+.ln-bm-cell.general.gk3,.ln-bm-swatch.general.gk3{background:#fae6c9;border-color:#d9ab62;}
+.ln-vchip.general.gk3{background:#fbf0dc;color:#8a5a12;}
+.ln-bm-cell.general.gk4,.ln-bm-swatch.general.gk4{background:#e4d8f6;border-color:#a487d6;}
+.ln-vchip.general.gk4{background:#efe7fa;color:#5b3a99;}
+.ln-bm-cell.general.gk5,.ln-bm-swatch.general.gk5{background:#d3eef2;border-color:#5fb3c1;}
+.ln-vchip.general.gk5{background:#e2f4f6;color:#1b6874;}
+.ln-bm-cell.general.gk6,.ln-bm-swatch.general.gk6{background:#e6e4dc;border-color:#a8a496;}
+.ln-vchip.general.gk6{background:#efede6;color:#5c5a50;}
+
 .ln-bm-panel{background:#fbfaf5;border:1px solid rgba(22,36,31,.1);border-radius:16px;padding:1rem 1.1rem;font-size:13px;}
 .ln-bm-panel.muted{color:#7a877f;}
 .ln-bm-panel-pos{font-family:var(--mono);font-size:12px;color:#7a877f;margin-bottom:.6rem;}
@@ -850,3 +867,4 @@ ul.ln-checklist>li.checked::after{content:'';position:absolute;left:5px;top:calc
 .ln-proto-steps img{max-width:100%;height:auto;border-radius:6px;margin:.5rem 0;display:block;}
 .ln-proto-steps ul,.ln-proto-steps ol{margin:.4rem 0 .4rem 1.3rem;}
 .ln-proto-steps ul.ln-checklist{list-style:none;margin-left:.2rem;}
+.ln-bm-cell.general.clash{border:2px solid #c13a3a;}
