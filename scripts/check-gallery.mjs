@@ -159,6 +159,52 @@ check('one bad file in a batch does not hide the ones that worked', () => {
   assert.match(save, /renderPhotos\(\)/, 'the page must refresh either way');
 });
 
+// Runs the shipped requireSession and savePhotos against a fake client and
+// page, and reports what the member saw and how many uploads were attempted.
+const uploadWith = async (sessionResult) => {
+  const cut = (src, from, to) => src.slice(src.indexOf(from), src.indexOf(to, src.indexOf(from)));
+  const els = {
+    'm-photo-files': { files: [{ name: 'a.jpeg' }, { name: 'b.jpeg' }] },
+    'ln-photo-save': { disabled: false },
+    'ln-photo-progress': { innerHTML: '' }
+  };
+  const ctx = {
+    tried: 0, closed: 0,
+    sb: { auth: { getSession: async () => sessionResult } },
+    document: { getElementById: (id) => els[id] },
+    g: () => '', esc: (x) => x, alert: () => {}, renderPhotos: () => {}
+  };
+  ctx.closeModal = () => { ctx.closed++; };
+  vm.createContext(ctx);
+  vm.runInContext('var DB = { mode: "supabase", addPhoto: async function () { tried++; },' +
+    cut(data, 'requireSession: async', 'signOut: async') + '};' +
+    cut(notebookJs, 'async function savePhotos', 'async function removePhoto'), ctx);
+  await ctx.savePhotos();
+  return { tried: ctx.tried, closed: ctx.closed, said: els['ln-photo-progress'].innerHTML,
+    stuck: els['ln-photo-save'].disabled };
+};
+const expired = await uploadWith({ data: { session: null }, error: null });
+const offline = await uploadWith({ data: { session: null }, error: { name: 'AuthRetryableFetchError' } });
+const signedIn = await uploadWith({ data: { session: { access_token: 't' } }, error: null });
+
+check('an expired sign-in is named, once, before anything is sent', () => {
+  assert.equal(expired.tried, 0);
+  assert.match(expired.said, /Nothing was uploaded\. Your sign-in has expired/);
+  assert.equal(expired.stuck, false, 'the Upload button must come back');
+});
+
+check('no network is not reported as an expired sign-in', () => {
+  assert.equal(offline.tried, 0);
+  assert.match(offline.said, /Could not reach the server/);
+  assert.doesNotMatch(offline.said, /expired\. Reload/);
+});
+
+check('a signed-in member uploads every file as before', () => {
+  assert.equal(signedIn.tried, 2);
+  assert.equal(signedIn.closed, 1);
+  assert.equal(signedIn.stuck, false);
+});
+
 check('removing a photo asks first', () => {
   const rm = notebookJs.slice(notebookJs.indexOf('async function removePhoto'));
   assert.match(rm.slice(0, 500), /confirm\(/);

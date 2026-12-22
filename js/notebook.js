@@ -4663,6 +4663,13 @@ async function savePhotos() {
   var btn = document.getElementById('ln-photo-save'), out = document.getElementById('ln-photo-progress');
   var meta = { caption: g('m-photo-caption'), category: g('m-photo-cat'), taken_on: g('m-photo-date') };
   btn.disabled = true;
+  // Once for the batch: an expired sign-in would refuse every file alike.
+  try { await DB.requireSession(); }
+  catch (e) {
+    btn.disabled = false;
+    out.innerHTML = '<div class="ln-inv-alert expired">Nothing was uploaded. ' + esc(e.message) + '</div>';
+    return;
+  }
   var done = 0, failed = [];
   for (var i = 0; i < files.length; i++) {
     out.innerHTML = '<div class="hint">Uploading ' + (i + 1) + ' of ' + files.length + '…</div>';

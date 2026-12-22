@@ -334,6 +334,23 @@
       } catch (e) { return null; }
     },
 
+    /* Throws, in plain words, when there is no live session to write with.
+
+       A lapsed session does not stop the client: it carries on as an
+       anonymous visitor, and the write comes back as "new row violates
+       row-level security policy", which says nothing about signing in.
+       A refresh that failed for want of a network is not an expiry, so it
+       gets its own message. */
+    requireSession: async function () {
+      if (this.mode !== 'supabase') return;
+      var res = await sb.auth.getSession();
+      if (res.data && res.data.session) return;
+      if (res.error && res.error.name === 'AuthRetryableFetchError') {
+        throw new Error('Could not reach the server to check your sign-in. Check your connection and try again.');
+      }
+      throw new Error('Your sign-in has expired. Reload the page, sign in again, and then upload.');
+    },
+
     signOut: async function () {
       if (this.mode === 'supabase') { try { await sb.auth.signOut(); } catch (e) { } }
       else ssDel('user');
